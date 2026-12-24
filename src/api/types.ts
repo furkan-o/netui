@@ -486,6 +486,10 @@ export interface NeighborEntry {
  */
 export interface SwitchState {
   name: string | null;
+  /** The driver's name for the chip ("Atheros AR8327"); null when unknown, absent before 0.7.5. */
+  model?: string | null;
+  /** Size of the chip's VLAN table. */
+  vlans?: number | null;
   ports?: { num: number; up: boolean; speed: number | null; duplex?: 'full' | 'half' | null }[];
   hosts?: { mac: string; port: number }[];
 }

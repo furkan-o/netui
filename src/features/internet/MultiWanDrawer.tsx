@@ -188,7 +188,14 @@ export function MultiWanDrawer({
           </div>
           <p class="pb-2 text-xs text-muted">{SOURCE_TEXT[draft.source].hint}</p>
         </FormSection>
-        {draft.source === 'port' && (
+        {draft.source === 'port' && sw.chip && (
+          <FormSection title="Port">
+            <Banner tone="warn" role="status">
+              This router has an older switch chip. netui cannot make one of its ports a second internet port; do that in LuCI.
+            </Banner>
+          </FormSection>
+        )}
+        {draft.source === 'port' && !sw.chip && (
           <FormSection title="Port">
             <Field label="Port" stacked error={errors.port} hint="The port leaves the LAN and becomes an internet port. Plug the second modem or router into it.">
               {(id) => (

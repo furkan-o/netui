@@ -6,7 +6,7 @@ import type { UciOp } from "../../api/uci";
 import { useApply } from "../../api/useApply";
 import { useUci } from "../../api/queries";
 import { useNetworks, useSwitch } from "../../model/hooks";
-import { inUse, validateVid, vlanOf, type Switch } from "../../model/ports";
+import { canEdit, inUse, validateVid, vlanOf, type Switch } from "../../model/ports";
 import { isHostName } from "../../lib/ip";
 import {
   createNetworkOps,
@@ -493,9 +493,12 @@ function NetworkForm({
 }) {
   const apply = useApply();
   // Only a VLAN with its own bridge-vlan section can be renumbered; the
-  // implicit VLAN 1 of a plain bridge has nothing to rename.
+  // implicit VLAN 1 of a plain bridge has nothing to rename. On a switch chip
+  // the LAN keeps its ID: its devices are the ones the factory config names.
   const vlan =
-    sw && !sw.unsupported && sw.vlanFiltering ? vlanOf(sw, n.id) : undefined;
+    sw && canEdit(sw) && sw.vlanFiltering && !(sw.chip && n.id === "lan")
+      ? vlanOf(sw, n.id)
+      : undefined;
   const source = useMemo<Draft>(
     () => ({
       ...networkDraft(n),
@@ -523,7 +526,7 @@ function NetworkForm({
   if (vidChanged) {
     const e = validateVid(
       draft.vid,
-      sw!.vlans.map((v) => v.vid).filter((v) => v !== vlan!.vid),
+      [...sw!.vlans.map((v) => v.vid), ...(sw!.chip?.edit?.reserved ?? [])].filter((v) => v !== vlan!.vid),
     );
     if (e) errors.vid = e;
   }
@@ -932,8 +935,9 @@ function CreateNetworkForm({
   });
   const firstError = Object.values(errors)[0] ?? null;
   const ports = sw.ports.filter(
-    (p) => p.role === "lan" && inUse(p.profile),
+    (p) => p.role === "lan" && !p.locked && inUse(p.profile),
   ).length;
+  const on = sw.chip?.name ?? sw.bridge;
 
   const submit = () =>
     void apply.start(createNetworkOps(draft, { sw, network, firewall, wireless }), {
@@ -945,7 +949,7 @@ function CreateNetworkForm({
   return (
     <Drawer
       title="Add Network"
-      subtitle={`VLAN on ${sw.bridge}`}
+      subtitle={`VLAN on ${on}`}
       icon={<IconNetwork size={20} />}
       onClose={onClose}
       footer={
@@ -1016,8 +1020,8 @@ function CreateNetworkForm({
             label="Tag on all ports"
             hint={
               ports
-                ? `Carry this network tagged on the ${ports} port${ports === 1 ? "" : "s"} in ${sw.bridge}. Devices that do not tag VLANs ignore it.`
-                : `No ports carry ${sw.bridge} yet.`
+                ? `Carry this network tagged on the ${ports} port${ports === 1 ? "" : "s"} in ${on}. Devices that do not tag VLANs ignore it.`
+                : `No ports carry ${on} yet.`
             }
             checked={draft.allPorts}
             onChange={(allPorts) => update({ allPorts })}
@@ -1025,9 +1029,11 @@ function CreateNetworkForm({
           <p class="pb-3 text-xs text-muted">
             To give the network its own port, set that port's native network
             under Ports after creating it.
-            {!sw.vlanFiltering &&
+            {sw.chip
+              ? " Adopted access points do not get this network."
+              : !sw.vlanFiltering &&
               ` This turns on VLAN filtering on ${sw.bridge}; the LAN stays untagged on every port as VLAN 1.`}{" "}
-            The bridge restarts, so wired devices lose their connection for a
+            The {sw.chip ? "switch" : "bridge"} restarts, so wired devices lose their connection for a
             few seconds.
           </p>
         </FormSection>
@@ -1045,7 +1051,7 @@ export function NetworksPage() {
   const [creating, setCreating] = useState(false);
   const current = networks?.find((n) => n.id === selected);
   const canCreate =
-    !!sw && !sw.unsupported && !!network.data && !!dhcp.data && !!firewall.data;
+    !!sw && canEdit(sw) && !!network.data && !!dhcp.data && !!firewall.data;
 
   return (
     <Page

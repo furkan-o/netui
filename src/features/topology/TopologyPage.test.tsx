@@ -70,6 +70,8 @@ describe('Topology', () => {
     const ports = await within(main).findByLabelText('Ports');
     fireEvent.click(within(ports).getAllByRole('link')[0]!);
     await waitFor(() => expect(location.hash).toBe('#/settings/ports'));
+    // The page loads on demand: let it finish before moving on.
+    await screen.findByRole('heading', { name: 'Ports' });
 
     location.hash = '#/topology';
     fireEvent.click(await screen.findByRole('link', { name: '5 GHz radio settings' }));

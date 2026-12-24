@@ -18,7 +18,9 @@
 // devices (eth0.1, eth0.2) each carry a group of them, so the ports are read
 // from board.json's switch and netui.traffic switch (links), and their
 // networks from the switch_vlan sections (model/switchChip.ts, loaded only
-// on such a router). Read-only: LuCI edits that layout.
+// on such a router). Editable where that module knows the chip and the whole
+// layout (`chip.edit`, used by the Ports and Networks pages); `unsupported`
+// stays set, so everything else treats the router as before.
 
 import type { BoardJson, DeviceStatusMap, UciConfig } from '../api/types';
 import { diffSection, list, sectionsOfType, str, type UciOp } from '../api/uci';
@@ -84,6 +86,8 @@ export interface SwitchPort {
    * front port is in (the WAN's eth0.2). Undefined there otherwise: no rate.
    */
   counters?: string;
+  /** Why this port alone cannot be changed here. */
+  locked?: string;
 }
 
 export type Unsupported =
@@ -105,8 +109,21 @@ export interface Switch {
   /** Set when the layout is outside what this page edits; ports are then read-only. */
   unsupported?: Unsupported;
   /** An older switch chip: its CPU ports (one or two), which lead to the router itself. */
-  chip?: { name: string; cpus: { num: number; device: string }[] };
+  chip?: { name: string; cpus: { num: number; device: string }[]; edit?: ChipEdit };
 }
+
+/** How to write an older switch chip's VLANs (model/switchChip.ts). */
+export interface ChipEdit {
+  /** VLAN IDs in use outside `vlans`: the internet side's, and VLAN devices made by hand. */
+  reserved: number[];
+  /** The ops turning the layout into `plan`. */
+  ops: (plan: SwitchPlan) => UciOp[];
+  /** The bridge a new network on VLAN `vid` gets: LAN and WAN keep theirs. */
+  bridge: (name: string, vid: number) => { device: string; ops: UciOp[] };
+}
+
+/** The Ports and Networks pages can change this router's VLANs. */
+export const canEdit = (sw: Switch) => !sw.unsupported || !!sw.chip?.edit;
 
 const naturalSort = (a: string, b: string) => a.localeCompare(b, undefined, { numeric: true });
 
@@ -286,6 +303,8 @@ export function currentPlan(sw: Switch): SwitchPlan {
  * port nobody touched is left exactly as it was.
  */
 export function switchOps(sw: Switch, plan: SwitchPlan, network: UciConfig): UciOp[] {
+  // Its front ports are no devices: never write their names into a bridge.
+  if (sw.chip) return sw.chip.edit?.ops(plan) ?? [];
   const ops: UciOp[] = [];
   const order = sw.ports.map((p) => p.name);
   const isMember = (p: string) => inUse(plan.profiles[p]);

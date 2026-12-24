@@ -87,7 +87,8 @@ export function useSwitch() {
     const base = normalizeSwitch(network.data!, firewall.data, devices.data, board.data);
     return chipModule ? chipModule.chipSwitch(base, network.data!, firewall.data, board.data, chip.data) : base;
   }, [ready, network.data, firewall.data, devices.data, board.data, chip.data, chipModule]);
-  return { sw, chip: chip.data, network, firewall, devices, error: firstError(network, firewall, devices) };
+  // The chip has not answered yet: whether its VLANs can be changed is unknown.
+  return { sw, chip: chip.data, chipPending: !!board.data?.switch && chip.isPending, network, firewall, devices, error: firstError(network, firewall, devices) };
 }
 
 /**

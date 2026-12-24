@@ -5,7 +5,7 @@ import type { UciConfig } from '../../api/types';
 import { useManagedDevices } from '../../api/queries';
 import { useApply } from '../../api/useApply';
 import { useNetworks, useSwitch } from '../../model/hooks';
-import { currentPlan, switchOps, vlanOf, type PortProfile, type Switch, type SwitchPort } from '../../model/ports';
+import { canEdit, currentPlan, switchOps, vlanOf, type PortProfile, type Switch, type SwitchPort } from '../../model/ports';
 import { sortDevices } from '../../model/devices';
 import { normalizeMac } from '../../lib/mac';
 import { IconExternal } from '../../components/icons';
@@ -20,7 +20,7 @@ const ApPortsView = lazy(() => import('./ApPortsView').then((m) => ({ default: m
 const LUCI_DEVICES = '/cgi-bin/luci/admin/network/network';
 
 const UNSUPPORTED: Record<NonNullable<Switch['unsupported']>, string> = {
-  swconfig: "This router has an older switch chip (swconfig). Its VLANs are set up in LuCI.",
+  swconfig: "This router has an older switch chip (swconfig), and netui does not edit this chip or this layout. Its VLANs are set up in LuCI.",
   'no-bridge': 'This router has no LAN bridge, so there are no port settings to change here.',
   custom:
     'The LAN bridge has interfaces netui cannot place on a VLAN (made in LuCI or by hand). Port settings are shown read-only; change them in LuCI.',
@@ -41,6 +41,7 @@ function GatewayPortForm({
   onClose: () => void;
 }) {
   const apply = useApply();
+  const chip = sw.chip?.name;
   const planFor = (next: PortProfile) => {
     const plan = currentPlan(sw);
     plan.profiles[port.name] = next;
@@ -87,14 +88,14 @@ function GatewayPortForm({
       port={port}
       sw={sw}
       vids={sw.vlans.map((v) => v.vid)}
-      bridge={sw.bridge}
-      details={[['Bridge', port.role === 'lan' ? sw.bridge : port.role === 'wan' ? 'Internet uplink' : 'Not in use']]}
+      bridge={chip ?? sw.bridge}
+      details={[[chip ? 'Switch' : 'Bridge', port.role === 'lan' ? (chip ?? sw.bridge) : port.role === 'wan' ? 'Internet uplink' : 'Not in use']]}
       readOnly={
         port.role === 'wan'
           ? 'This port carries the internet connection. Change it under Internet or in LuCI.'
-          : sw.unsupported
+          : !canEdit(sw)
             ? "This router's switch layout is edited in LuCI."
-            : undefined
+            : port.locked
       }
       warnings={warnings}
       busy={apply.busy}
@@ -112,7 +113,7 @@ function GatewayPortForm({
   );
 }
 
-function GatewayPorts({ sw, network }: { sw: Switch; network: UciConfig | undefined }) {
+function GatewayPorts({ sw, network, pending }: { sw: Switch; network: UciConfig | undefined; pending: boolean }) {
   const { networks } = useNetworks();
   const [selected, setSelected] = useState<string | null>(null);
   const port = sw.ports.find((p) => p.name === selected);
@@ -127,7 +128,7 @@ function GatewayPorts({ sw, network }: { sw: Switch; network: UciConfig | undefi
   const vids = sw.vlans.map((v) => v.vid);
   return (
     <>
-      {sw.unsupported && (
+      {sw.unsupported && !canEdit(sw) && !pending && (
         <div class="mb-4">
           <Banner tone="warn" role="status">
             {UNSUPPORTED[sw.unsupported]}
@@ -143,7 +144,7 @@ function GatewayPorts({ sw, network }: { sw: Switch; network: UciConfig | undefi
           <Card
             title={sw.bridge || 'Ports'}
             actions={
-              <span class="text-muted">{sw.vlanFiltering ? `VLAN filtering · ${sw.vlans.length} VLANs` : 'Plain bridge, no VLANs'}</span>
+              <span class="text-muted">{sw.vlanFiltering ? `${sw.chip ? 'Switch chip' : 'VLAN filtering'} · ${sw.vlans.length} VLANs` : sw.chip ? 'Switch chip, one network' : 'Plain bridge, no VLANs'}</span>
             }
           >
             <PortPanel sw={sw} ports={sw.ports} selected={selected} onSelect={toggle} live />
@@ -164,7 +165,7 @@ function GatewayPorts({ sw, network }: { sw: Switch; network: UciConfig | undefi
 export function PortsPage() {
   const params = useParams<{ mac?: string }>();
   const [, navigate] = useLocation();
-  const { sw, network, error } = useSwitch();
+  const { sw, chipPending, network, error } = useSwitch();
   const managed = useManagedDevices(30_000);
   const devices = useMemo(() => sortDevices(managed.data ?? []), [managed.data]);
   const mac = params.mac ? normalizeMac(params.mac) : undefined;
@@ -217,7 +218,7 @@ export function PortsPage() {
       {!sw ? (
         loading
       ) : !mac ? (
-        <GatewayPorts sw={sw} network={network.data} />
+        <GatewayPorts sw={sw} network={network.data} pending={chipPending} />
       ) : device ? (
         <Suspense fallback={loading}>
           <ApPortsView key={device.mac} device={device} sw={sw} />

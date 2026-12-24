@@ -126,10 +126,11 @@ for (let n in b.r?.neigh ?? [])
 		// which the router makes at boot; in a container the link dangles.
 		system('mkdir -p /tmp/sysinfo');
 		writefile('/etc/board.json', readfile(`${SRC}/test/fixtures/ubus/ap/tl-wdr4300/board.json`));
-		// Answers the two reads the plugin makes from the recorded `show`.
+		// Answers the reads the plugin makes from the recorded `show`.
 		const SHOW = `${SRC}/test/fixtures/ubus/ap/tl-wdr4300/swconfig.switch0.show.txt`;
 		writefile('/sbin/swconfig', `#!/bin/sh
 case "$1 $2 $3 $4 $5 $6" in
+"dev switch0 help   ") echo 'switch0: mdio.0(Atheros AR8327), ports: 7 (cpu @ 0), vlans: 4096'; echo '     --switch' ;;
 "dev switch0 get arl_table  ") echo 'address resolution table'; grep '^Port [0-9]*: MAC' ${SHOW} ;;
 "dev switch0 port "*" get link") grep "link: port:$4 " ${SHOW} | sed 's/^[[:space:]]*link: //' ;;
 *) exit 1 ;;
@@ -152,6 +153,8 @@ esac
 		const h = filter(sw.r?.hosts ?? [], (x) => x.mac == '90:82:c3:24:60:56');
 		check(length(sw.r?.hosts ?? []) == 12 && length(h) == 2 && h[1].port == 2,
 			'netui.traffic switch reads the address table', `${length(sw.r?.hosts ?? [])} entries`);
+		check(sw.r?.model == 'Atheros AR8327' && sw.r?.vlans == 4096,
+			'netui.traffic switch names the chip model', sprintf('%J %J', sw.r?.model, sw.r?.vlans));
 		unlink('/sbin/swconfig');
 		unlink('/etc/board.json');
 	}

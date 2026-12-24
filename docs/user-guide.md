@@ -584,6 +584,13 @@ The first time netui carries these networks to an access point, the access
 point restarts its network for a few seconds and may get a new address from
 the main router.
 
+**Main routers with an older switch chip.** Some older models have a separate
+switch chip (OpenWrt calls it swconfig) behind their ports. netui changes
+networks and ports there too when it knows the chip (AR8327 and AR8337) and
+the setup is a common one; otherwise the Ports page is read-only and says so.
+Two things differ: your other networks do not reach access points, and a port
+cannot become a second internet connection.
+
 **Finding an access point again.** On its panel, **Keep This Address** makes
 the main router always give it the same address (a reservation, like the one
 for any device under **Client Devices**). Its name works too: an access point

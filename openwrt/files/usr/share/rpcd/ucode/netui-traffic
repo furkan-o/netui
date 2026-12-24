@@ -3,9 +3,9 @@
 //   connections   { total, partial, text }
 //   bridge        { hosts: [{ mac, port, bridge, age, wifi }],    (see netui/bridge.uc)
 //                   neigh: [{ ip, mac, age }] }                    (see neighbors)
-//   switch        an older switch chip (swconfig): { name, ports: [{ num, up,
-//                 speed, duplex }], hosts: [{ mac, port }] }, or { name: null }
-//                 on a router without one
+//   switch        an older switch chip (swconfig): { name, model, vlans,
+//                 ports: [{ num, up, speed, duplex }], hosts: [{ mac, port }] },
+//                 or { name: null } on a router without one
 //
 // text: /proc/net/nf_conntrack as is, whole lines, at most MAX_BYTES and
 // what TIME_MS allows; the browser parses it (src/model/conntrack.ts).
@@ -44,6 +44,24 @@ function readInt(path) {
 // names it, and its ports from there. Not `swconfig show`: it walks every
 // possible VLAN (4096 on an AR8327: 0.54 s on a TL-WR1043ND v2, where these
 // reads take 0.11 s together). POSIX regexes: no (?:) groups.
+// `model` is the driver's name for the chip ("Atheros AR8327") and `vlans` the
+// size of its VLAN table: whether netui may edit its VLANs depends on the chip
+// (src/model/switchChip.ts). They never change, so they are asked for once.
+let chip = null;
+
+function chip_of(name) {
+	if (chip?.name == name)
+		return chip;
+	const p = popen(`/sbin/swconfig dev ${name} help 2>/dev/null`);
+	if (!p)
+		return null;
+	const m = match(p.read('all') ?? '', /^[^\n(]*\(([^)\n]+)\), ports: [0-9]+ [^\n]*vlans: ([0-9]+)/);
+	p.close();
+	if (m)
+		chip = { name, model: m[1], vlans: +m[2] };
+	return m ? chip : null;
+}
+
 function switch_state() {
 	let board = null;
 	try {
@@ -54,7 +72,8 @@ function switch_state() {
 	const name = board?.switch ? keys(board.switch)[0] : null;
 	if (!name || !match(name, /^[A-Za-z0-9_-]+$/))
 		return { name: null };
-	const out = { name, ports: [], hosts: [] };
+	const info = chip_of(name);
+	const out = { name, model: info?.model, vlans: info?.vlans, ports: [], hosts: [] };
 	const nums = filter(map(board.switch[name]?.ports ?? [], (p) => p?.num), (n) => type(n) == 'int' && n >= 0 && n < 64);
 	let cmd = `/sbin/swconfig dev ${name} get arl_table 2>/dev/null`;
 	for (let n in nums)

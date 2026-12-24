@@ -34,6 +34,9 @@ export interface GatewayVlans {
 }
 
 export function gatewayVlans(sw: Switch): GatewayVlans {
+  // On an older switch chip only the LAN is on the LAN bridge; its other
+  // networks have a bridge each and are not carried to access points.
+  if (sw.chip?.edit) return { lan: 1, vlans: [{ vid: 1, networks: sw.vlans.find((v) => v.networks.includes('lan'))?.networks ?? [] }] };
   return {
     lan: sw.vlans.find((v) => v.networks.includes('lan'))?.vid ?? 1,
     vlans: sw.vlans.map((v) => ({ vid: v.vid, networks: [...v.networks] })),

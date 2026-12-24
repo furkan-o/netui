@@ -17,7 +17,6 @@ import { LoginPage } from '../features/auth/LoginPage';
 import { DashboardPage } from '../features/dashboard/DashboardPage';
 import { ClientsPage } from '../features/clients/ClientsPage';
 import { NetworksPage } from '../features/networks/NetworksPage';
-import { PortsPage } from '../features/networks/PortsPage';
 import { WifiPage } from '../features/wifi/WifiPage';
 import { InternetPage } from '../features/networks/InternetPage';
 import { LogsPage } from '../features/logs/LogsPage';
@@ -25,6 +24,7 @@ import { DevicesPage } from '../features/devices/DevicesPage';
 import { SettingsLayout } from './SettingsLayout';
 
 // Rarely opened screens load on demand (not counted in the initial bundle budget).
+const PortsPage = lazy(() => import('../features/networks/PortsPage').then((m) => ({ default: m.PortsPage })));
 const TopologyPage = lazy(() => import('../features/topology/TopologyPage').then((m) => ({ default: m.TopologyPage })));
 const DiagnosticsPage = lazy(() => import('../features/diagnostics/DiagnosticsPage').then((m) => ({ default: m.DiagnosticsPage })));
 const SetupPage = lazy(() => import('../features/setup/SetupPage').then((m) => ({ default: m.SetupPage })));

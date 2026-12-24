@@ -199,7 +199,11 @@ function staOps(d: MultiWanDraft, wireless: UciConfig | undefined): UciOp[] {
   ];
 }
 
-/** Ports WAN2 can use: on the LAN bridge or unused, never the primary WAN's. */
+/**
+ * Ports WAN2 can use: on the LAN bridge or unused, never the primary WAN's.
+ * None on an older switch chip: its ports are no devices an interface can use.
+ */
 export function wan2Ports(sw: Switch, current?: string): Switch['ports'] {
+  if (sw.chip) return [];
   return sw.ports.filter((p) => p.role !== 'wan' || p.name === current);
 }

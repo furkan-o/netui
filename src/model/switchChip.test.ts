@@ -1,0 +1,380 @@
+// Editing the VLANs of an older switch chip (swconfig). Layouts are the ones
+// recorded on the TL-WR1043ND v2 (two CPU ports) and the TL-WDR4300 (one);
+// test/ar8327.ts says what the chip does with what netui writes.
+import { describe, expect, it } from 'vitest';
+import wrBoard from '../../test/fixtures/ubus/tl-wr1043nd-v2/luci-rpc.getBoardJSON.json';
+import wrNetwork from '../../test/fixtures/ubus/tl-wr1043nd-v2/uci.get.network.json';
+import wrSwitch from '../../test/fixtures/ubus/tl-wr1043nd-v2/netui.traffic.switch.json';
+import wdrBoard from '../../test/fixtures/ubus/ap/tl-wdr4300/board.json';
+import wdrNetwork from '../../test/fixtures/ubus/ap/tl-wdr4300/uci.get.network.json';
+import wdrSwitch from '../../test/fixtures/ubus/ap/tl-wdr4300/netui.traffic.switch.json';
+import { ar8327 } from '../../test/ar8327';
+import { FakeRouter, stageOn } from '../../test/fakeRouter';
+import type { BoardJson, SwitchState, UciConfig, UciSection } from '../api/types';
+import type { UciOp } from '../api/uci';
+import { gatewayVlans, hasVlans } from './apPorts';
+import { wan2Ports } from './multiwanEdit';
+import { canEdit, currentPlan, normalizeSwitch, switchOps, vlanOf, type PortProfile, type Switch } from './ports';
+import { chipSwitch } from './switchChip';
+import { createNetworkOps, deleteNetworkOps, newNetworkDraft, renumberOps, validateNewNetwork, type NewNetworkDraft } from './vlans';
+
+const firewall = () =>
+  ({
+    z1: { '.type': 'zone', '.name': 'z1', '.anonymous': true, '.index': 1, name: 'lan', network: ['lan'] },
+    z2: { '.type': 'zone', '.name': 'z2', '.anonymous': true, '.index': 2, name: 'wan', network: ['wan', 'wan6'], masq: '1' },
+  }) as unknown as UciConfig;
+
+const section = (type: string, name: string, index: number, values: Record<string, string | string[]>): UciSection => ({
+  '.type': type,
+  '.name': name,
+  '.anonymous': false,
+  '.index': index,
+  ...values,
+});
+
+interface Rig {
+  network: UciConfig;
+  board: BoardJson;
+  live: SwitchState;
+  cpu: string;
+}
+const chipInfo = { model: 'Atheros AR8327', vlans: 4096 };
+const RIGS: Record<string, () => Rig> = {
+  'TL-WR1043ND v2': () => ({
+    network: structuredClone(wrNetwork.values) as unknown as UciConfig,
+    board: wrBoard as unknown as BoardJson,
+    live: { ...(wrSwitch as unknown as SwitchState), ...chipInfo },
+    cpu: 'eth1',
+  }),
+  'TL-WDR4300': () => {
+    // The recording is from an access point (its WAN bridged in); as shipped:
+    const network = structuredClone(wdrNetwork.values) as unknown as UciConfig;
+    network.cfg030f15!.ports = ['eth0.1'];
+    network.lan = section('interface', 'lan', 3, { device: 'br-lan', proto: 'static', ipaddr: '192.168.1.1', netmask: '255.255.255.0' });
+    network.wan = section('interface', 'wan', 20, { device: 'eth0.2', proto: 'dhcp' });
+    network.wan6 = section('interface', 'wan6', 21, { device: 'eth0.2', proto: 'dhcpv6' });
+    return { network, board: wdrBoard as unknown as BoardJson, live: { ...(wdrSwitch as unknown as SwitchState), ...chipInfo }, cpu: 'eth0' };
+  },
+};
+const wr = RIGS['TL-WR1043ND v2']!;
+
+const read = (r: Rig, fw = firewall()): Switch => chipSwitch(normalizeSwitch(r.network, fw, undefined, r.board), r.network, fw, r.board, r.live);
+
+/** The configs after `ops`, as rpcd would stage them. */
+const stage = (r: Rig, fw: UciConfig, dhcp: UciConfig, ops: UciOp[]) => stageOn(new FakeRouter({ network: r.network, firewall: fw, dhcp }), ops);
+
+const draft = (over: Partial<NewNetworkDraft> = {}): NewNetworkDraft => ({
+  name: 'iot',
+  vid: '10',
+  address: '192.168.10.1',
+  prefix: 24,
+  dhcpEnabled: true,
+  rangeStart: '192.168.10.100',
+  rangeEnd: '192.168.10.249',
+  leasetime: '12h',
+  isolation: 'isolated',
+  allPorts: true,
+  ...over,
+});
+
+/** `r` with a network added through netui. */
+function withNetwork(r: Rig, over: Partial<NewNetworkDraft> = {}) {
+  const cfg = stage(r, firewall(), {}, createNetworkOps(draft(over), { sw: read(r), network: r.network, firewall: firewall() }));
+  return { rig: { ...r, network: cfg.network! }, firewall: cfg.firewall!, dhcp: cfg.dhcp! };
+}
+const vlanSection = (n: UciConfig, vid: string) => Object.values(n).find((s) => s['.type'] === 'switch_vlan' && (s.vid ?? s.vlan) === vid);
+
+describe.each(Object.entries(RIGS))('editing the VLANs of a switch chip: %s', (_, make) => {
+  it('reads the shipped layout as one network on the LAN ports', () => {
+    const sw = read(make());
+    expect(canEdit(sw)).toBe(true);
+    // Everything but the Ports and Networks pages still sees a switch chip.
+    expect(sw.unsupported).toBe('swconfig');
+    expect(sw.vlans.map((v) => [v.vid, v.networks])).toEqual([[1, ['lan']]]);
+    expect(sw.vlanFiltering).toBe(false);
+    expect(sw.ports.map((p) => [p.name, p.role, p.profile.native])).toEqual([
+      ['lan1', 'lan', 1],
+      ['lan2', 'lan', 1],
+      ['lan3', 'lan', 1],
+      ['lan4', 'lan', 1],
+      ['wan', 'wan', undefined],
+    ]);
+    expect(sw.chip!.edit!.reserved).toEqual([2]);
+  });
+
+  it('writes nothing for the layout as it is', () => {
+    const r = make();
+    const sw = read(r);
+    expect(switchOps(sw, currentPlan(sw), r.network)).toEqual([]);
+  });
+
+  it('adds a network without touching the LAN or the internet connection', () => {
+    const r = make();
+    const { rig, dhcp } = withNetwork(r);
+    const n = rig.network;
+    // Every section that was there is as it was, but for the LAN's DHCP and zones.
+    for (const [name, s] of Object.entries(r.network)) expect(n[name], name).toMatchObject(s);
+    expect(vlanSection(n, '10')).toMatchObject({ device: 'switch0', vlan: '3', vid: '10', ports: expect.stringMatching(/ 0t$/) });
+    expect(Object.values(n).find((s) => s.name === 'br-iot')).toMatchObject({ '.type': 'device', type: 'bridge', ports: [`${r.cpu}.10`] });
+    expect(n.iot).toMatchObject({ device: 'br-iot', proto: 'static', ipaddr: ['192.168.10.1/24'] });
+    expect(dhcp.iot).toMatchObject({ interface: 'iot' });
+
+    const before = ar8327(r.network);
+    const after = ar8327(n);
+    const sw = read(rig);
+    expect(canEdit(sw)).toBe(true);
+    expect(vlanOf(sw, 'iot')?.vid).toBe(10);
+    for (const p of sw.ports) {
+      // The LAN stays untagged where it was, with VLAN 10 tagged beside it.
+      expect(after[p.num!]!.native, p.name).toBe(before[p.num!]!.native);
+      expect(after[p.num!]!.tagged, p.name).toEqual(p.role === 'wan' ? before[p.num!]!.tagged : [10]);
+    }
+  });
+
+  it('gives a port to the new network, and back', () => {
+    const { rig } = withNetwork(make());
+    const sw = read(rig);
+    const plan = currentPlan(sw);
+    plan.profiles.lan3 = { native: 10, tagged: [] };
+    const moved = { ...rig, network: stage(rig, firewall(), {}, switchOps(sw, plan, rig.network)).network! };
+    const after = read(moved);
+    const lan3 = after.ports.find((p) => p.name === 'lan3')!;
+    expect(lan3.profile).toEqual({ native: 10, tagged: [] });
+    expect(ar8327(moved.network)[lan3.num!]).toEqual({ native: 10, tagged: [] });
+
+    const back = currentPlan(after);
+    back.profiles.lan3 = { native: 1, tagged: [10] };
+    const restored = stage(moved, firewall(), {}, switchOps(after, back, moved.network)).network!;
+    expect(ar8327(restored)).toEqual(ar8327(rig.network));
+  });
+
+  it('takes a port out of every network', () => {
+    const r = make();
+    const sw = read(r);
+    const plan = currentPlan(sw);
+    plan.profiles.lan4 = { tagged: [] };
+    const n = stage(r, firewall(), {}, switchOps(sw, plan, r.network)).network!;
+    const lan4 = sw.ports.find((p) => p.name === 'lan4')!;
+    expect(ar8327(n)[lan4.num!]).toEqual({ tagged: [] });
+    expect(read({ ...r, network: n }).ports.find((p) => p.name === 'lan4')).toMatchObject({ role: 'unused' });
+  });
+
+  it('renumbers a network with everything that names its device', () => {
+    const { rig } = withNetwork(make());
+    const n = stage(rig, firewall(), {}, renumberOps(read(rig), 10, 30, rig.network)).network!;
+    const sw = read({ ...rig, network: n });
+    expect(vlanOf(sw, 'iot')?.vid).toBe(30);
+    expect(Object.values(n).find((s) => s.name === 'br-iot')!.ports).toEqual([`${rig.cpu}.30`]);
+    expect(JSON.stringify(n)).not.toContain(`${rig.cpu}.10`);
+    expect(ar8327(n)[sw.ports.find((p) => p.name === 'lan1')!.num!]).toEqual({ native: 1, tagged: [30] });
+  });
+
+  it('deleting the network leaves the config as it was before it', () => {
+    const r = make();
+    const { rig, firewall: fw, dhcp } = withNetwork(r);
+    const cfg = stage(rig, fw, dhcp, deleteNetworkOps('iot', { sw: read(rig), network: rig.network, dhcp, firewall: fw }));
+    expect(cfg.network).toEqual(r.network);
+    expect(cfg.firewall).toEqual(firewall());
+    expect(cfg.dhcp).toEqual({});
+  });
+
+  it('does what the plan says after any sequence of edits', () => {
+    // A small generator with a fixed seed: the same sequences every run.
+    let seed = 20261224;
+    const random = (n: number) => {
+      seed = (seed * 1103515245 + 12345) % 2147483648;
+      return Math.floor((seed / 2147483648) * n);
+    };
+    const start = make();
+    const wanSection = structuredClone(vlanSection(start.network, '2'));
+    for (let run = 0; run < 40; run++) {
+      let rig = make();
+      let fw = firewall();
+      let dhcp: UciConfig = {};
+      for (let step = 0; step < 12; step++) {
+        const sw = read(rig, fw);
+        expect(canEdit(sw)).toBe(true);
+        const nets = sw.vlans.flatMap((v) => v.networks).filter((x) => x !== 'lan');
+        const vids = sw.vlans.map((v) => v.vid);
+        let ops: UciOp[];
+        let want: Record<string, PortProfile> | undefined;
+        const kind = random(5);
+        if (kind === 0 && nets.length < 5) {
+          const name = `n${run}x${step}`;
+          const d = { ...newNetworkDraft(sw, []), name, allPorts: random(2) === 1, isolation: random(2) ? ('isolated' as const) : ('trusted' as const) };
+          expect(validateNewNetwork(d, { sw, network: rig.network, dhcp, firewall: fw, others: [] })).toEqual({});
+          ops = createNetworkOps(d, { sw, network: rig.network, firewall: fw });
+        } else if (kind === 1 && nets.length) {
+          ops = deleteNetworkOps(nets[random(nets.length)]!, { sw, network: rig.network, dhcp, firewall: fw });
+        } else if (kind === 2 && nets.length) {
+          const from = vlanOf(sw, nets[random(nets.length)]!)!.vid;
+          const to = 100 + random(3000);
+          if (vids.includes(to)) continue;
+          ops = renumberOps(sw, from, to, rig.network);
+        } else {
+          const plan = currentPlan(sw);
+          const port = ['lan1', 'lan2', 'lan3', 'lan4'][random(4)]!;
+          const native = random(6) === 0 ? undefined : vids[random(vids.length)]!;
+          const tagged = vids.filter((v) => v !== native && random(2) === 1);
+          plan.profiles[port] = native === undefined ? { tagged } : { native, tagged };
+          want = plan.profiles;
+          ops = switchOps(sw, plan, rig.network);
+        }
+        const cfg = stage(rig, fw, dhcp, ops);
+        rig = { ...rig, network: cfg.network! };
+        fw = cfg.firewall!;
+        dhcp = cfg.dhcp!;
+
+        const after = read(rig, fw);
+        const chip = ar8327(rig.network);
+        for (const p of after.ports) {
+          if (p.role === 'wan') continue;
+          // What the page shows is what the chip does ...
+          expect(chip[p.num!]).toEqual(p.profile);
+          // ... and what was asked for.
+          if (want) expect(p.profile).toEqual(want[p.name]);
+        }
+        // Every VLAN reaches the router, tagged; the internet side and the LAN's own devices never change.
+        const cpu = after.chip!.cpus.find((c) => c.device === rig.cpu)!.num;
+        for (const v of after.vlans) expect(chip[cpu]!.tagged).toContain(v.vid);
+        expect(vlanSection(rig.network, '2')).toEqual(wanSection);
+        for (const s of ['wan', 'wan6', 'lan', 'cfg030f15']) expect(rig.network[s]).toEqual(start.network[s]);
+        for (const s of Object.values(rig.network)) if (s['.type'] === 'switch_vlan') expect(typeof s.ports).toBe('string');
+      }
+    }
+  });
+});
+
+describe('a switch chip netui does not edit', () => {
+  /** The layout after `change`, which must be read-only and show what it did before editing existed. */
+  const readOnly = (change: (r: Rig) => void) => {
+    const r = wr();
+    change(r);
+    const sw = read(r);
+    expect(canEdit(sw)).toBe(false);
+    expect(sw.unsupported).toBeDefined();
+    expect(sw.ports.map((p) => p.name)).toEqual(['lan1', 'lan2', 'lan3', 'lan4', 'wan']);
+    // No page can write to it, whatever it asks for.
+    expect(switchOps(sw, { vlans: [], profiles: { lan1: { tagged: [] } } }, r.network)).toEqual([]);
+    return sw;
+  };
+  const byVid = (r: Rig, vid: string) => vlanSection(r.network, vid)!;
+
+  it.each(['Atheros AR8216', 'Atheros AR8236', 'Atheros AR724X/AR933X built-in', 'rt305x-esw', 'mt7620', 'RTL8367', null, undefined])(
+    'an unknown or limited chip: %s',
+    (model) => {
+      readOnly((r) => {
+        r.live = { ...r.live, model };
+      });
+    },
+  );
+
+  it.each<[string, (r: Rig) => void]>([
+    ['VLANs switched off', (r) => (r.network.cfg073777!.enable_vlan = '0')],
+    ['a chip that is not reset', (r) => delete r.network.cfg073777!.reset],
+    ['a second switch', (r) => (r.network.sw1 = section('switch', 'sw1', 30, { name: 'switch1', enable_vlan: '1', reset: '1' }))],
+    ['settings for one port', (r) => (r.network.sp = section('switch_port', 'sp', 30, { device: 'switch0', port: '3', pvid: '5' }))],
+    ['ports as a list, which swconfig ignores', (r) => (byVid(r, '1').ports = ['1', '2', '3', '4', '0t'])],
+    ['a port untagged in two VLANs', (r) => (r.network.x = section('switch_vlan', 'x', 30, { device: 'switch0', vlan: '3', ports: '4 0t' }))],
+    ['two VLANs with one ID', (r) => (r.network.x = section('switch_vlan', 'x', 30, { device: 'switch0', vlan: '3', vid: '1', ports: '0t' }))],
+    ['a VLAN without a number', (r) => (r.network.x = section('switch_vlan', 'x', 30, { device: 'switch0', ports: '0t' }))],
+    ['the LAN untagged on the CPU port', (r) => {
+      byVid(r, '1').ports = '1 2 3 4 0';
+      r.network.cfg030f15!.ports = ['eth1'];
+    }],
+    ['a VLAN-filtering bridge above the chip', (r) => (r.network.bv = section('bridge-vlan', 'bv', 30, { device: 'br-lan', vlan: '1', ports: ['eth1:t'] }))],
+    ['two of its VLANs in one bridge', (r) => {
+      r.network.x = section('switch_vlan', 'x', 30, { device: 'switch0', vlan: '3', ports: '4t 0t' });
+      r.network.cfg030f15!.ports = ['eth1.1', 'eth1.3'];
+    }],
+    ['the LAN and the internet on one port', (r) => (byVid(r, '1').ports = '1 2 3 4 5t 0t')],
+  ])('%s', (_, change) => {
+    readOnly(change);
+  });
+
+  it('before the chip or the firewall has been read', () => {
+    const r = wr();
+    expect(canEdit(chipSwitch(normalizeSwitch(r.network, firewall(), undefined, r.board), r.network, firewall(), r.board, undefined))).toBe(false);
+    expect(canEdit(chipSwitch(normalizeSwitch(r.network, undefined, undefined, r.board), r.network, undefined, r.board, r.live))).toBe(false);
+  });
+});
+
+describe('layouts made in LuCI', () => {
+  it('edits around a VLAN shared with the internet port (TV from the provider)', () => {
+    const r = wr();
+    // VLAN 1 without lan4 (port 1); VLAN 7 between the WAN port and lan4, past the router.
+    vlanSection(r.network, '1')!.ports = '2 3 4 0t';
+    r.network.tv = section('switch_vlan', 'tv', 30, { device: 'switch0', vlan: '3', vid: '7', ports: '5t 1' });
+    const sw = read(r);
+    expect(canEdit(sw)).toBe(true);
+    expect(sw.vlans.map((v) => v.vid)).toEqual([1]);
+    expect(sw.chip!.edit!.reserved).toEqual([2, 7, 3]);
+    expect(sw.ports.find((p) => p.name === 'lan4')!.locked).toMatch(/internet port/);
+
+    const { rig } = withNetwork(r);
+    expect(rig.network.tv).toEqual(r.network.tv);
+    // Tagged on the three LAN ports, never on the TV port or the WAN.
+    expect(vlanSection(rig.network, '10')!.ports).toBe('2t 3t 4t 0t');
+  });
+
+  it('leaves the LAN part of a port it cannot change alone', () => {
+    const r = wr();
+    vlanSection(r.network, '1')!.ports = '1t 2 3 4 0t';
+    r.network.tv = section('switch_vlan', 'tv', 30, { device: 'switch0', vlan: '3', vid: '7', ports: '5t 1' });
+    const sw = read(r);
+    expect(sw.ports.find((p) => p.name === 'lan4')!.locked).toBeDefined();
+    const plan = currentPlan(sw);
+    plan.profiles.lan1 = { tagged: [] };
+    // Even when asked to: lan4 (port 1) keeps its tag.
+    plan.profiles.lan4 = { tagged: [] };
+    expect(switchOps(sw, plan, r.network)).toEqual([
+      { op: 'set', config: 'network', section: vlanSection(r.network, '1')!['.name'], values: { ports: '1t 2 3 0t' } },
+    ]);
+  });
+
+  it('knows a network directly on its VLAN device, and moves that with its ID', () => {
+    const r = wr();
+    r.network.sv = section('switch_vlan', 'sv', 30, { device: 'switch0', vlan: '3', ports: '1t 0t' });
+    r.network.cams = section('interface', 'cams', 31, { device: 'eth1.3', proto: 'static', ipaddr: '192.168.3.1', netmask: '255.255.255.0' });
+    const sw = read(r);
+    expect(vlanOf(sw, 'cams')?.vid).toBe(3);
+    const n = stage(r, firewall(), {}, renumberOps(sw, 3, 40, r.network)).network!;
+    expect(n.cams!.device).toBe('eth1.40');
+    expect(n.sv).toMatchObject({ vlan: '3', vid: '40', ports: '1t 0t' });
+  });
+
+  it('refuses names and IDs that are taken outside its networks', () => {
+    const r = wr();
+    r.network.d = section('device', 'd', 30, { name: 'br-iot', type: 'bridge' });
+    r.network.modem = section('interface', 'modem', 31, { device: 'eth1.50', proto: 'static', ipaddr: '192.168.100.2', netmask: '255.255.255.0' });
+    const ctx = { sw: read(r), network: r.network, dhcp: {}, firewall: firewall(), others: [] };
+    expect(validateNewNetwork(draft(), ctx).name).toMatch(/br-iot is already used/);
+    expect(validateNewNetwork(draft({ name: 'cams', vid: '2' }), ctx).vid).toMatch(/in use/);
+    expect(validateNewNetwork(draft({ name: 'cams', vid: '50' }), ctx).vid).toMatch(/in use/);
+    expect(validateNewNetwork(draft({ name: 'cams', vid: '51' }), ctx).vid).toBeUndefined();
+  });
+});
+
+describe('the rest of netui on a switch chip', () => {
+  it('access points get the LAN only, as before', () => {
+    const { rig } = withNetwork(wr());
+    const gw = gatewayVlans(read(rig));
+    expect(gw).toEqual({ lan: 1, vlans: [{ vid: 1, networks: ['lan'] }] });
+    expect(hasVlans(gw)).toBe(false);
+    // The same answer sync gets from the config alone.
+    expect(gatewayVlans(normalizeSwitch(rig.network, undefined, undefined, undefined))).toEqual(gw);
+  });
+
+  it('a mesh is not told to carry a VLAN its bridge does not have', () => {
+    const r = wr();
+    const wireless = { netui_mesh: section('wifi-iface', 'netui_mesh', 1, { mode: 'mesh', network: 'lan' }) } as UciConfig;
+    const ops = createNetworkOps(draft(), { sw: read(r), network: r.network, firewall: firewall(), wireless });
+    expect(ops.some((o) => o.config === 'wireless')).toBe(false);
+    const { rig } = withNetwork(r);
+    expect(renumberOps(read(rig), 10, 30, rig.network, wireless).some((o) => o.config === 'wireless')).toBe(false);
+  });
+
+  it('offers no front port as a second internet port: they are no devices', () => {
+    expect(wan2Ports(read(wr()))).toEqual([]);
+  });
+});
