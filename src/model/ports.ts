@@ -19,8 +19,8 @@
 // from board.json's switch and netui.traffic switch (links), and their
 // networks from the switch_vlan sections (model/switchChip.ts, loaded only
 // on such a router). Editable where that module knows the chip and the whole
-// layout (`chip.edit`, used by the Ports and Networks pages); `unsupported`
-// stays set, so everything else treats the router as before.
+// layout: the switch then has `chip.edit`, which writes it, and no
+// `unsupported`. Otherwise read-only, and LuCI edits that layout.
 
 import type { BoardJson, DeviceStatusMap, UciConfig } from '../api/types';
 import { diffSection, list, sectionsOfType, str, type UciOp } from '../api/uci';
@@ -116,14 +116,34 @@ export interface Switch {
 export interface ChipEdit {
   /** VLAN IDs in use outside `vlans`: the internet side's, and VLAN devices made by hand. */
   reserved: number[];
+  /** The LAN's VLAN ID, which cannot be changed here. */
+  fixed: number;
+  /** The chip's VLAN table has no room for another VLAN. */
+  full: boolean;
   /** The ops turning the layout into `plan`. */
   ops: (plan: SwitchPlan) => UciOp[];
   /** The bridge a new network on VLAN `vid` gets: LAN and WAN keep theirs. */
   bridge: (name: string, vid: number) => { device: string; ops: UciOp[] };
 }
 
-/** The Ports and Networks pages can change this router's VLANs. */
-export const canEdit = (sw: Switch) => !sw.unsupported || !!sw.chip?.edit;
+/** VLAN IDs a new or renumbered network cannot take. */
+export const takenVids = (sw: Switch): number[] => [...sw.vlans.map((v) => v.vid), ...(sw.chip?.edit?.reserved ?? [])];
+
+/**
+ * The device a new network on VLAN `vid` goes on, and the ops that make it:
+ * <bridge>.<vid> on a VLAN-filtering bridge, a bridge of its own on a switch chip.
+ */
+export function networkDevice(sw: Switch, name: string, vid: number): { device: string; ops: UciOp[] } {
+  return sw.chip?.edit?.bridge(name, vid) ?? { device: `${sw.bridge}.${vid}`, ops: [] };
+}
+
+/** The VLAN of a network whose ID can be changed here. */
+export function renumberable(sw: Switch, networkId: string): Vlan | undefined {
+  if (sw.unsupported || !sw.vlanFiltering) return undefined;
+  const v = vlanOf(sw, networkId);
+  // Only a VLAN with a section of its own: the implicit VLAN 1 of a plain bridge has nothing to rename.
+  return v?.section && v.vid !== sw.chip?.edit?.fixed ? v : undefined;
+}
 
 const naturalSort = (a: string, b: string) => a.localeCompare(b, undefined, { numeric: true });
 

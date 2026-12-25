@@ -8,8 +8,8 @@ import type { UciConfig, UciValue } from '../api/types';
 import { diffSection, list, sectionsOfType, str, type UciOp } from '../api/uci';
 import { hostOffset, networkAddress } from '../lib/ip';
 import { validateNetwork, wanNetworks, wanZoneName, type NetworkDraft, type Subnet } from './network';
-import { currentPlan, inUse, removeVlanPlan, renumberPlan, switchOps, validateVid, vlanOf, type Switch } from './ports';
-import { gatewayVlans, meshVlanOps, withoutVlan, withVlan } from './apPorts';
+import { currentPlan, inUse, networkDevice, removeVlanPlan, renumberPlan, switchOps, takenVids, validateVid, vlanOf, type Switch } from './ports';
+import { gatewayVlans, meshVlanOps, withoutVlan, withVlan, type GatewayVlans } from './apPorts';
 import { MESH_SECTION } from './mesh';
 
 export type Isolation = 'trusted' | 'isolated';
@@ -23,11 +23,17 @@ export interface NewNetworkDraft extends NetworkDraft {
   allPorts: boolean;
 }
 
-/** VLAN IDs a new network cannot have. */
-const usedVids = (sw: Switch) => [...sw.vlans.map((v) => v.vid), ...(sw.chip?.edit?.reserved ?? [])];
+/**
+ * The mesh carries the LAN bridge's VLANs to access points: ops making it
+ * carry `change`d ones. None on a switch chip, whose other networks are not
+ * on that bridge (apPorts.ts apView).
+ */
+function meshOps(sw: Switch, wireless: UciConfig | undefined, change: (gw: GatewayVlans) => GatewayVlans): UciOp[] {
+  return sw.chip ? [] : meshVlanOps(wireless, MESH_SECTION, change(gatewayVlans(sw)));
+}
 
 export function newNetworkDraft(sw: Switch, subnets: Subnet[]): NewNetworkDraft {
-  const used = usedVids(sw);
+  const used = takenVids(sw);
   const vid = [10, 20, 30, 40, 50, 60, 70, 80, 90, 100].find((v) => !used.includes(v)) ?? 2;
   // A /24 in 192.168.<vid>.0 unless that clashes; the user will usually type their own.
   const third = subnets.some((s) => s.address === `192.168.${vid}.0`) ? 200 + (vid % 50) : vid;
@@ -56,11 +62,15 @@ export function validateNewNetwork(
   if (!NAME.test(d.name)) e.name = 'Lowercase letters, digits and _, starting with a letter, up to 11 characters.';
   else if (ctx.network[d.name] || ctx.dhcp[d.name] || zoneNames(ctx.firewall).includes(d.name))
     e.name = `"${d.name}" is already used on this router.`;
-  // On a switch chip the network gets its own bridge, br-<name>.
-  else if (ctx.sw.chip && sectionsOfType(ctx.network, 'device').some((s) => str(s.name) === `br-${d.name}`))
-    e.name = `The device br-${d.name} is already used on this router.`;
-  const vidError = validateVid(d.vid, usedVids(ctx.sw));
+  else {
+    // A device the network would get made for it (a switch chip: its own bridge).
+    const own = networkDevice(ctx.sw, d.name, 0);
+    if (own.ops.length && sectionsOfType(ctx.network, 'device').some((s) => str(s.name) === own.device))
+      e.name = `The device ${own.device} is already used on this router.`;
+  }
+  const vidError = validateVid(d.vid, takenVids(ctx.sw));
   if (vidError) e.vid = vidError;
+  else if (ctx.sw.chip?.edit?.full) e.vid = 'The switch chip has no room for another VLAN.';
   return e;
 }
 
@@ -87,16 +97,16 @@ export function createNetworkOps(
       if (inUse(pr)) pr.tagged = [...pr.tagged, vid].sort((a, b) => a - b);
     }
   }
-  const own = sw.chip?.edit?.bridge(d.name, vid);
+  const own = networkDevice(sw, d.name, vid);
   const ops: UciOp[] = [
     ...switchOps(sw, plan, network),
-    ...(own?.ops ?? []),
+    ...own.ops,
     {
       op: 'add',
       config: 'network',
       type: 'interface',
       name: d.name,
-      values: { proto: 'static', device: own?.device ?? `${sw.bridge}.${vid}`, ipaddr: [`${d.address}/${d.prefix}`] },
+      values: { proto: 'static', device: own.device, ipaddr: [`${d.address}/${d.prefix}`] },
     },
   ];
 
@@ -120,7 +130,7 @@ export function createNetworkOps(
     ops.push(...isolatedZoneOps(d.name, wanZoneName(firewall, network)));
   }
   // Access points on the mesh get the new network through it.
-  if (!sw.chip) ops.push(...meshVlanOps(ctx.wireless, MESH_SECTION, withVlan(gatewayVlans(sw), vid, [d.name])));
+  ops.push(...meshOps(sw, ctx.wireless, (gw) => withVlan(gw, vid, [d.name])));
   return ops;
 }
 
@@ -176,7 +186,7 @@ export function deleteNetworkOps(
   const v = vlanOf(sw, id);
   if (v && v.section && v.networks.length === 1) {
     ops.push(...switchOps(sw, removeVlanPlan(currentPlan(sw), v.vid), network));
-    if (!sw.chip) ops.push(...meshVlanOps(ctx.wireless, MESH_SECTION, withoutVlan(gatewayVlans(sw), v.vid)));
+    ops.push(...meshOps(sw, ctx.wireless, (gw) => withoutVlan(gw, v.vid)));
   }
   ops.push({ op: 'delete', config: 'network', section: id });
   for (const p of sectionsOfType(dhcp, 'dhcp')) {
@@ -203,11 +213,11 @@ export function deleteNetworkOps(
 
 /** Move a network's VLAN to a new ID; ports and the mesh keep carrying it. */
 export function renumberOps(sw: Switch, from: number, to: number, network: UciConfig, wireless?: UciConfig): UciOp[] {
-  if (sw.chip) return switchOps(sw, renumberPlan(currentPlan(sw), from, to), network);
-  const gw = gatewayVlans(sw);
-  const moved = withVlan(withoutVlan(gw, from), to, gw.vlans.find((v) => v.vid === from)?.networks);
   return [
     ...switchOps(sw, renumberPlan(currentPlan(sw), from, to), network),
-    ...meshVlanOps(wireless, MESH_SECTION, from === gw.lan ? { ...moved, lan: to } : moved),
+    ...meshOps(sw, wireless, (gw) => {
+      const moved = withVlan(withoutVlan(gw, from), to, gw.vlans.find((v) => v.vid === from)?.networks);
+      return from === gw.lan ? { ...moved, lan: to } : moved;
+    }),
   ];
 }

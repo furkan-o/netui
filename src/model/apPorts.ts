@@ -33,10 +33,22 @@ export interface GatewayVlans {
   vlans: { vid: number; networks: string[] }[];
 }
 
-export function gatewayVlans(sw: Switch): GatewayVlans {
-  // On an older switch chip only the LAN is on the LAN bridge; its other
-  // networks have a bridge each and are not carried to access points.
-  if (sw.chip?.edit) return { lan: 1, vlans: [{ vid: 1, networks: sw.vlans.find((v) => v.networks.includes('lan'))?.networks ?? [] }] };
+/**
+ * The gateway's switch as access points see it: its LAN bridge. That is the
+ * switch itself, except on an older switch chip netui edits, where `sw` has
+ * the chip's VLANs: only the LAN is on the LAN bridge there (untagged, so
+ * VLAN 1 to an access point, whatever its ID on the chip), and the other
+ * networks, each in a bridge of its own, are not carried to access points.
+ * Access point views take network names and colors from this.
+ */
+export function apView(sw: Switch): Switch {
+  if (!sw.chip?.edit) return sw;
+  const lan = sw.vlans.find((v) => v.networks.includes('lan'));
+  return { ...sw, vlanFiltering: false, vlans: [{ vid: 1, members: [], networks: lan?.networks ?? [] }] };
+}
+
+export function gatewayVlans(gateway: Switch): GatewayVlans {
+  const sw = apView(gateway);
   return {
     lan: sw.vlans.find((v) => v.networks.includes('lan'))?.vid ?? 1,
     vlans: sw.vlans.map((v) => ({ vid: v.vid, networks: [...v.networks] })),

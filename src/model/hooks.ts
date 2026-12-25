@@ -87,8 +87,12 @@ export function useSwitch() {
     const base = normalizeSwitch(network.data!, firewall.data, devices.data, board.data);
     return chipModule ? chipModule.chipSwitch(base, network.data!, firewall.data, board.data, chip.data) : base;
   }, [ready, network.data, firewall.data, devices.data, board.data, chip.data, chipModule]);
-  // The chip has not answered yet: whether its VLANs can be changed is unknown.
-  return { sw, chip: chip.data, chipPending: !!board.data?.switch && chip.isPending, network, firewall, devices, error: firstError(network, firewall, devices) };
+  // An older switch chip: whether its VLANs can be changed is known only once
+  // the chip and the firewall (which says what the internet side is) are read.
+  const onChip = !!board.data?.switch;
+  const chipPending = onChip && (chip.isPending || firewall.isPending);
+  const chipError = onChip && !chipPending && chip.isError;
+  return { sw, chip: chip.data, chipPending, chipError, network, firewall, devices, error: firstError(network, firewall, devices) };
 }
 
 /**

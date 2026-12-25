@@ -5,7 +5,7 @@ import { deviceKeys, useDeviceNetwork, useUci } from '../../api/queries';
 import { useApply, useApplyController } from '../../api/useApply';
 import type { ManagedDevice } from '../../api/types';
 import { list } from '../../api/uci';
-import { AP_UNSUPPORTED, apPortOps, gatewayVlans, hasVlans, meshVlanList, meshVlanOps, type ApLayout } from '../../model/apPorts';
+import { AP_UNSUPPORTED, apPortOps, apView, gatewayVlans, hasVlans, meshVlanList, meshVlanOps, type ApLayout } from '../../model/apPorts';
 import { MESH_SECTION } from '../../model/mesh';
 import { inUse, type Switch } from '../../model/ports';
 import { ApplyDialog, sectionLabelFor } from '../../components/ApplyDialog';
@@ -45,7 +45,9 @@ const viewPorts = (ap: ApLayout): ViewPort[] =>
   ap.ports.map((p) => ({ ...p, role: inUse(p.profile) ? 'lan' : 'unused' }));
 
 /** An adopted access point's ports, edited through the gateway with the usual review and rollback. */
-export function ApPortsView({ device, sw }: { device: ManagedDevice; sw: Switch }) {
+export function ApPortsView({ device, sw: gateway }: { device: ManagedDevice; sw: Switch }) {
+  // Network names and colors as the access point's VLAN IDs mean them.
+  const sw = useMemo(() => apView(gateway), [gateway]);
   const qc = useQueryClient();
   const mac = device.mac;
   const net = useDeviceNetwork(mac, device.online);

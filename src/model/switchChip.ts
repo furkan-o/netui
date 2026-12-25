@@ -143,8 +143,9 @@ export function onSwitchPorts(hosts: BridgeHost[] | undefined, sw: Switch | unde
 // WiFi can join it: what LuCI users make by hand, and nothing the LAN or the
 // internet connection depends on is rewritten to add one.
 //
-// Only a chip listed here and only a layout understood in full is edited;
-// anything else stays read-only, as it was before. What the drivers do
+// Only a chip listed here and only a layout understood in full is edited
+// (the result has no `unsupported`); anything else stays read-only, as it was
+// before. What the drivers do
 // (openwrt/openwrt, generic ar8216.c and ar8327.c, ramips esw_rt3050.c):
 //   AR8327, AR8337  a port can be untagged in one VLAN and tagged in others
 //   AR8216 family, AR724x/AR933x built-in, rt305x  it cannot: tagging a
@@ -186,6 +187,9 @@ function readVlans(network: UciConfig, chip: string): ChipVlan[] | undefined {
   return out;
 }
 
+/** A VLAN device declared as a section (`type 8021q`), which may have any name. */
+const isTagDevice = (d: UciSection) => ['8021q', '8021ad'].includes(str(d.type) ?? '');
+
 /**
  * `sw` with every VLAN of the chip and the means to change them, or undefined
  * where netui does not edit: an unknown chip, or a layout with anything in it
@@ -203,28 +207,56 @@ function editable(
   if (switches.length !== 1 || str(switches[0]!.enable_vlan) !== '1' || str(switches[0]!.reset) !== '1') return undefined;
   // Per-port settings (a PVID set by hand), or a VLAN-filtering bridge above the chip.
   if (sectionsOfType(network, 'switch_port').length || sectionsOfType(network, 'bridge-vlan').length) return undefined;
+  const tableSize = live.vlans ?? Infinity;
   const all = readVlans(network, name);
-  if (!all) return undefined;
+  // A section past the end of the chip's VLAN table is one the chip never got.
+  if (!all || all.some((v) => v.index >= tableSize)) return undefined;
 
   const ifaces = sectionsOfType(network, 'interface');
   const devices = sectionsOfType(network, 'device');
   const bridges = devices.filter((d) => str(d.type) === 'bridge');
   const cpuOf = new Map(sw.chip!.cpus.map((c) => [c.num, c.device]));
   const cpuDevs = [...cpuOf.values()];
-  const bridgesOn = (dev: string) => bridges.filter((b) => list(b.ports).includes(dev));
-  /** Interfaces on a VLAN: on its device, or on the bridge that has it. */
-  const networksOn = (dev: string) =>
-    ifaces.filter((i) => str(i.device) === dev || bridgesOn(dev).some((b) => str(b.name) === str(i.device))).map((i) => i['.name']);
+  // VLAN devices declared on a CPU port under a name of their own
+  // (`name vlan10, type 8021q, ifname eth0, vid 10`).
+  const declared = devices.filter((d) => isTagDevice(d) && cpuDevs.includes(str(d.ifname) ?? '') && int(d.vid) && str(d.name));
+  /** The names a VLAN's device goes by: <cpu>.<vid> and declared ones; the CPU port's own where it is untagged. */
+  const namesOf = (cpuDev: string, vid: number, tagged: boolean) =>
+    tagged
+      ? [...new Set([`${cpuDev}.${vid}`, ...declared.filter((d) => str(d.ifname) === cpuDev && int(d.vid) === vid).map((d) => str(d.name)!)])]
+      : [cpuDev];
+
+  interface Riding {
+    names: string[];
+    tagged: boolean;
+  }
+  /**
+   * `dev` is one of the VLAN's devices or sits on one: a VLAN stacked on it
+   * (eth0.2.35), a device section over it (macvlan, another VLAN), a bridge
+   * holding it. On an untagged CPU port, <cpu>.<n> is another chip VLAN.
+   */
+  const rides = (dev: string | undefined, v: Riding, depth = 0): boolean => {
+    if (!dev || depth > 4) return false;
+    if (v.names.includes(dev)) return true;
+    if (v.tagged && v.names.some((n) => dev.startsWith(`${n}.`))) return true;
+    return devices.some((d) => {
+      if (str(d.name) !== dev) return false;
+      if (str(d.type) === 'bridge') return list(d.ports).some((p) => rides(p, v, depth + 1));
+      return !declared.includes(d) && rides(str(d.ifname), v, depth + 1);
+    });
+  };
 
   const wans = wanNetworks(firewall, network);
   const vlans = all.map((v) => {
     const cpu = v.ports.filter((p) => cpuOf.has(p.num));
-    const dev = cpu.length === 1 ? `${cpuOf.get(cpu[0]!.num)}${cpu[0]!.tagged ? `.${v.vid}` : ''}` : undefined;
-    return { ...v, cpu, dev, networks: dev ? networksOn(dev) : [] };
+    const names = cpu.length === 1 ? namesOf(cpuOf.get(cpu[0]!.num)!, v.vid, cpu[0]!.tagged) : [];
+    const riding = { names, tagged: !!cpu[0]?.tagged };
+    return { ...v, cpu, names, networks: ifaces.filter((i) => rides(str(i.device), riding)).map((i) => i['.name']) };
   });
+  type ReadVlan = (typeof vlans)[number];
   // The internet side: the WAN's VLANs, and any other the WAN port is in
   // (an ISP's TV or phone VLAN).
-  const isWan = (v: (typeof vlans)[number]) => v.networks.some((n) => wans.has(n));
+  const isWan = (v: ReadVlan) => v.networks.some((n) => wans.has(n));
   const uplinks = new Set(vlans.filter(isWan).flatMap((v) => v.ports.map((p) => p.num).filter((n) => !cpuOf.has(n))));
   const outside = vlans.filter((v) => isWan(v) || v.ports.some((p) => uplinks.has(p.num)));
   const mine = vlans.filter((v) => !outside.includes(v));
@@ -235,7 +267,7 @@ function editable(
   // Each VLAN reaches the router tagged on the LAN's CPU port, or not at all.
   if (!mine.every((v) => v.cpu.length === 0 || (v.cpu.length === 1 && v.cpu[0]!.tagged && v.cpu[0]!.num === lanCpu.num))) return undefined;
   const cpuDev = cpuOf.get(lanCpu.num)!;
-  const onChip = (dev: string) => cpuDevs.some((c) => dev === c || dev.startsWith(`${c}.`));
+  const onChip = (dev: string) => cpuDevs.some((c) => dev === c || dev.startsWith(`${c}.`)) || declared.some((d) => str(d.name) === dev);
   // A bridge holds one of the chip's VLANs at most, and never a bare CPU port.
   for (const b of bridges) {
     const its = list(b.ports).filter(onChip);
@@ -243,16 +275,31 @@ function editable(
   }
   // The bridge itself used as a trunk (br-lan.10 without VLAN filtering).
   if (ifaces.some((i) => bridges.some((b) => str(i.device)?.startsWith(`${str(b.name)}.`)))) return undefined;
+  // The VLANs netui changes are used plainly: an interface on the VLAN's
+  // device, or on a bridge holding it. Anything built on top of one (a stacked
+  // VLAN, a macvlan) would have to follow a new ID or a removal: not edited.
+  const bridgesOn = (v: ReadVlan) => bridges.filter((b) => list(b.ports).some((p) => v.names.includes(p)));
+  const mineNames = mine.flatMap((v) => v.names);
+  const references = [
+    ...ifaces.map((i) => str(i.device)),
+    ...devices.flatMap((d) => [str(d.name), str(d.ifname), ...(str(d.type) === 'bridge' ? list(d.ports) : [])]),
+  ].filter((r): r is string => !!r);
+  if (references.some((r) => mineNames.some((n) => r.startsWith(`${n}.`)))) return undefined;
+  if (devices.some((d) => str(d.type) !== 'bridge' && mineNames.includes(str(d.ifname) ?? ''))) return undefined;
 
   // VLAN IDs a new network must not take: any of the chip's outside `mine`,
   // table indexes (a section without `vid` uses its index as its ID), and
   // VLAN devices someone made on a CPU port.
   const reserved = new Set<number>(outside.flatMap((v) => [v.vid, v.index]));
-  for (const dev of [...ifaces.map((i) => str(i.device) ?? ''), ...devices.flatMap((d) => [str(d.name) ?? '', ...list(d.ports)])]) {
-    const vid = onChip(dev) ? int(dev.slice(dev.lastIndexOf('.') + 1)) : undefined;
+  const reserve = (vid: number | undefined) => {
     if (vid !== undefined && !mine.some((v) => v.vid === vid)) reserved.add(vid);
+  };
+  for (const r of references) {
+    // <cpu>.<vid>, also under a stacked device (eth0.2.35 is on VLAN 2).
+    const cpu = cpuDevs.find((c) => r.startsWith(`${c}.`));
+    if (cpu) reserve(int(r.slice(cpu.length + 1).split('.')[0]));
   }
-  for (const d of devices) if (onChip(str(d.ifname) ?? '') && int(d.vid)) reserved.add(int(d.vid)!);
+  for (const d of declared) reserve(int(d.vid));
 
   const locked = new Set(outside.flatMap((v) => v.ports.map((p) => p.num)));
   const ports = sw.ports.map((p): SwitchPort => {
@@ -274,7 +321,15 @@ function editable(
   // A port outside board.json's list: no name to show it by, so not ours to move.
   if (mine.some((v) => v.ports.some((p) => !cpuOf.has(p.num) && !nameOf.has(p.num)))) return undefined;
 
+  /** The first free place in the chip's VLAN table, if it has one. */
+  const freeIndex = (taken: Set<number>) => {
+    for (let i = 1; i < tableSize && i <= 4094; i++) if (!taken.has(i)) return i;
+    return undefined;
+  };
+
   const ops = (plan: SwitchPlan): UciOp[] => {
+    // The LAN keeps its ID: its devices are the ones the factory config names.
+    if (plan.vlans.some((v) => v.section === lan.section && v.vid !== lan.vid)) return [];
     const out: UciOp[] = [];
     /** The section's ports with every free port in the part `plan` gives it. */
     const portsFor = (vid: number, had: ChipVlan['ports'], cpu: string[]): string => {
@@ -292,8 +347,9 @@ function editable(
     for (const v of plan.vlans) {
       const old = v.section ? mine.find((x) => x.section === v.section) : undefined;
       if (!old) {
-        let index = 1;
-        while (indexes.has(index)) index++;
+        const index = freeIndex(indexes);
+        // No room in the table: nothing is written (validateNewNetwork says so first).
+        if (index === undefined) return [];
         indexes.add(index);
         const values = { device: name, vlan: String(index), vid: String(v.vid), ports: portsFor(v.vid, [], [`${lanCpu.num}t`]) };
         out.push({ op: 'add', config: 'network', type: 'switch_vlan', values });
@@ -305,35 +361,51 @@ function editable(
         ...(!same(next, old.ports) && { ports: next }),
       };
       out.push(...diffSection('network', old.section, network[old.section], values));
-      if (v.vid !== old.vid && old.dev) out.push(...moveDevice(old.dev, `${cpuDev}.${v.vid}`));
+      if (v.vid !== old.vid) out.push(...moveDevice(old, v.vid));
     }
     for (const v of mine) {
       if (plan.vlans.some((x) => x.section === v.section)) continue;
       out.push({ op: 'delete', config: 'network', section: v.section });
-      if (v.dev) out.push(...dropDevice(v.dev));
+      out.push(...dropDevice(v));
     }
     return out;
   };
 
-  /** Everything naming a VLAN's device follows it to its new ID. */
-  const moveDevice = (from: string, to: string): UciOp[] => [
-    ...bridgesOn(from).flatMap((b) => diffSection('network', b['.name'], b, { ports: list(b.ports).map((p) => (p === from ? to : p)) })),
-    ...devices.filter((d) => str(d.name) === from).flatMap((d) => diffSection('network', d['.name'], d, { name: to })),
-    ...ifaces.filter((i) => str(i.device) === from).flatMap((i) => diffSection('network', i['.name'], i, { device: to })),
-  ];
+  /** A device section that is the VLAN's device: named <cpu>.<vid>, or declared for it. */
+  const sectionsOf = (v: ReadVlan) => devices.filter((d) => str(d.type) !== 'bridge' && v.names.includes(str(d.name) ?? ''));
+  /**
+   * Everything naming a VLAN's device follows it to its new ID: <cpu>.<vid>
+   * becomes <cpu>.<new>, and a declared device gets the new `vid` (under its
+   * own name it keeps that name, and whatever uses it stays as it is).
+   */
+  const moveDevice = (v: ReadVlan, vid: number): UciOp[] => {
+    const from = `${cpuDev}.${v.vid}`;
+    const to = `${cpuDev}.${vid}`;
+    return [
+      ...bridgesOn(v).flatMap((b) => diffSection('network', b['.name'], b, { ports: list(b.ports).map((p) => (p === from ? to : p)) })),
+      ...sectionsOf(v).flatMap((d) =>
+        diffSection('network', d['.name'], d, {
+          ...(str(d.name) === from && { name: to }),
+          ...(declared.includes(d) && { vid: String(vid) }),
+        }),
+      ),
+      ...ifaces.filter((i) => str(i.device) === from).flatMap((i) => diffSection('network', i['.name'], i, { device: to })),
+    ];
+  };
   /** A removed VLAN's device: out of its bridge, and the bridge too if that was all it had. */
-  const dropDevice = (dev: string): UciOp[] => [
-    ...bridgesOn(dev).flatMap((b): UciOp[] => {
-      const rest = list(b.ports).filter((p) => p !== dev);
+  const dropDevice = (v: ReadVlan): UciOp[] => [
+    ...bridgesOn(v).flatMap((b): UciOp[] => {
+      const rest = list(b.ports).filter((p) => !v.names.includes(p));
       return rest.length
         ? diffSection('network', b['.name'], b, { ports: rest })
         : [{ op: 'delete', config: 'network', section: b['.name'] }];
     }),
-    ...devices.filter((d) => str(d.name) === dev).map((d): UciOp => ({ op: 'delete', config: 'network', section: d['.name'] })),
+    ...sectionsOf(v).map((d): UciOp => ({ op: 'delete', config: 'network', section: d['.name'] })),
   ];
 
+  const { unsupported: _, ...known } = sw;
   return {
-    ...sw,
+    ...known,
     vlanFiltering: mine.length > 1,
     vlans: mine
       .map((v): Vlan => ({ vid: v.vid, section: v.section, members: [], networks: v.networks }))
@@ -343,6 +415,8 @@ function editable(
       ...sw.chip!,
       edit: {
         reserved: [...reserved],
+        fixed: lan.vid,
+        full: freeIndex(new Set(all.map((v) => v.index))) === undefined,
         ops,
         bridge: (net, vid) => ({
           device: `br-${net}`,

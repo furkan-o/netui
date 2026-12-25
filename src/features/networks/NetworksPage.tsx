@@ -6,7 +6,7 @@ import type { UciOp } from "../../api/uci";
 import { useApply } from "../../api/useApply";
 import { useUci } from "../../api/queries";
 import { useNetworks, useSwitch } from "../../model/hooks";
-import { canEdit, inUse, validateVid, vlanOf, type Switch } from "../../model/ports";
+import { inUse, renumberable, takenVids, validateVid, vlanOf, type Switch } from "../../model/ports";
 import { isHostName } from "../../lib/ip";
 import {
   createNetworkOps,
@@ -492,13 +492,8 @@ function NetworkForm({
   onClose: () => void;
 }) {
   const apply = useApply();
-  // Only a VLAN with its own bridge-vlan section can be renumbered; the
-  // implicit VLAN 1 of a plain bridge has nothing to rename. On a switch chip
-  // the LAN keeps its ID: its devices are the ones the factory config names.
-  const vlan =
-    sw && canEdit(sw) && sw.vlanFiltering && !(sw.chip && n.id === "lan")
-      ? vlanOf(sw, n.id)
-      : undefined;
+  // The VLAN whose ID this form can change, if any.
+  const vlan = sw ? renumberable(sw, n.id) : undefined;
   const source = useMemo<Draft>(
     () => ({
       ...networkDraft(n),
@@ -526,7 +521,7 @@ function NetworkForm({
   if (vidChanged) {
     const e = validateVid(
       draft.vid,
-      [...sw!.vlans.map((v) => v.vid), ...(sw!.chip?.edit?.reserved ?? [])].filter((v) => v !== vlan!.vid),
+      takenVids(sw!).filter((v) => v !== vlan!.vid),
     );
     if (e) errors.vid = e;
   }
@@ -1045,13 +1040,13 @@ function CreateNetworkForm({
 export function NetworksPage() {
   const { networks, subnets, network, dhcp, firewall, ifaces, error } =
     useNetworks();
-  const { sw } = useSwitch();
+  const { sw, chipPending } = useSwitch();
   const wireless = useUci("wireless");
   const [selected, setSelected] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const current = networks?.find((n) => n.id === selected);
   const canCreate =
-    !!sw && canEdit(sw) && !!network.data && !!dhcp.data && !!firewall.data;
+    !!sw && !sw.unsupported && !!network.data && !!dhcp.data && !!firewall.data;
 
   return (
     <Page
@@ -1069,7 +1064,8 @@ export function NetworksPage() {
             <IconPlus size={14} /> Add Network
           </Button>
         ) : (
-          sw && (
+          sw &&
+          !chipPending && (
             <a
               href="/cgi-bin/luci/admin/network/network"
               target="_blank"

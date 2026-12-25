@@ -5,7 +5,7 @@ import type { UciConfig } from '../../api/types';
 import { useManagedDevices } from '../../api/queries';
 import { useApply } from '../../api/useApply';
 import { useNetworks, useSwitch } from '../../model/hooks';
-import { canEdit, currentPlan, switchOps, vlanOf, type PortProfile, type Switch, type SwitchPort } from '../../model/ports';
+import { currentPlan, switchOps, vlanOf, type PortProfile, type Switch, type SwitchPort } from '../../model/ports';
 import { sortDevices } from '../../model/devices';
 import { normalizeMac } from '../../lib/mac';
 import { IconExternal } from '../../components/icons';
@@ -93,7 +93,7 @@ function GatewayPortForm({
       readOnly={
         port.role === 'wan'
           ? 'This port carries the internet connection. Change it under Internet or in LuCI.'
-          : !canEdit(sw)
+          : sw.unsupported
             ? "This router's switch layout is edited in LuCI."
             : port.locked
       }
@@ -113,7 +113,19 @@ function GatewayPortForm({
   );
 }
 
-function GatewayPorts({ sw, network, pending }: { sw: Switch; network: UciConfig | undefined; pending: boolean }) {
+function GatewayPorts({
+  sw,
+  network,
+  pending,
+  chipError,
+}: {
+  sw: Switch;
+  network: UciConfig | undefined;
+  /** An older switch chip not read yet: whether its ports can be changed is not known. */
+  pending: boolean;
+  /** The chip could not be read. */
+  chipError: boolean;
+}) {
   const { networks } = useNetworks();
   const [selected, setSelected] = useState<string | null>(null);
   const port = sw.ports.find((p) => p.name === selected);
@@ -128,10 +140,10 @@ function GatewayPorts({ sw, network, pending }: { sw: Switch; network: UciConfig
   const vids = sw.vlans.map((v) => v.vid);
   return (
     <>
-      {sw.unsupported && !canEdit(sw) && !pending && (
+      {sw.unsupported && !pending && (
         <div class="mb-4">
           <Banner tone="warn" role="status">
-            {UNSUPPORTED[sw.unsupported]}
+            {chipError ? 'The switch chip could not be read, so its ports are shown read-only for now.' : UNSUPPORTED[sw.unsupported]}
           </Banner>
         </div>
       )}
@@ -165,7 +177,7 @@ function GatewayPorts({ sw, network, pending }: { sw: Switch; network: UciConfig
 export function PortsPage() {
   const params = useParams<{ mac?: string }>();
   const [, navigate] = useLocation();
-  const { sw, chipPending, network, error } = useSwitch();
+  const { sw, chipPending, chipError, network, error } = useSwitch();
   const managed = useManagedDevices(30_000);
   const devices = useMemo(() => sortDevices(managed.data ?? []), [managed.data]);
   const mac = params.mac ? normalizeMac(params.mac) : undefined;
@@ -218,7 +230,7 @@ export function PortsPage() {
       {!sw ? (
         loading
       ) : !mac ? (
-        <GatewayPorts sw={sw} network={network.data} pending={chipPending} />
+        <GatewayPorts sw={sw} network={network.data} pending={chipPending} chipError={chipError} />
       ) : device ? (
         <Suspense fallback={loading}>
           <ApPortsView key={device.mac} device={device} sw={sw} />

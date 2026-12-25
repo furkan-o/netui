@@ -12,9 +12,10 @@ import { ar8327 } from '../../test/ar8327';
 import { FakeRouter, stageOn } from '../../test/fakeRouter';
 import type { BoardJson, SwitchState, UciConfig, UciSection } from '../api/types';
 import type { UciOp } from '../api/uci';
-import { gatewayVlans, hasVlans } from './apPorts';
+import { apView, gatewayVlans, hasVlans } from './apPorts';
 import { wan2Ports } from './multiwanEdit';
-import { canEdit, currentPlan, normalizeSwitch, switchOps, vlanOf, type PortProfile, type Switch } from './ports';
+import { vlanLabel } from '../components/vlanStyle';
+import { currentPlan, normalizeSwitch, renumberable, switchOps, vlanOf, type PortProfile, type Switch } from './ports';
 import { chipSwitch } from './switchChip';
 import { createNetworkOps, deleteNetworkOps, newNetworkDraft, renumberOps, validateNewNetwork, type NewNetworkDraft } from './vlans';
 
@@ -57,6 +58,9 @@ const RIGS: Record<string, () => Rig> = {
   },
 };
 const wr = RIGS['TL-WR1043ND v2']!;
+const wdr = RIGS['TL-WDR4300']!;
+/** The Ports and Networks pages can change its VLANs. */
+const canEdit = (sw: Switch) => !sw.unsupported;
 
 const read = (r: Rig, fw = firewall()): Switch => chipSwitch(normalizeSwitch(r.network, fw, undefined, r.board), r.network, fw, r.board, r.live);
 
@@ -88,8 +92,7 @@ describe.each(Object.entries(RIGS))('editing the VLANs of a switch chip: %s', (_
   it('reads the shipped layout as one network on the LAN ports', () => {
     const sw = read(make());
     expect(canEdit(sw)).toBe(true);
-    // Everything but the Ports and Networks pages still sees a switch chip.
-    expect(sw.unsupported).toBe('swconfig');
+    expect(sw.unsupported).toBeUndefined();
     expect(sw.vlans.map((v) => [v.vid, v.networks])).toEqual([[1, ['lan']]]);
     expect(sw.vlanFiltering).toBe(false);
     expect(sw.ports.map((p) => [p.name, p.role, p.profile.native])).toEqual([
@@ -99,7 +102,7 @@ describe.each(Object.entries(RIGS))('editing the VLANs of a switch chip: %s', (_
       ['lan4', 'lan', 1],
       ['wan', 'wan', undefined],
     ]);
-    expect(sw.chip!.edit!.reserved).toEqual([2]);
+    expect(sw.chip!.edit).toMatchObject({ reserved: [2], fixed: 1, full: false });
   });
 
   it('writes nothing for the layout as it is', () => {
@@ -299,6 +302,41 @@ describe('a switch chip netui does not edit', () => {
   });
 });
 
+describe('the internet connection on something built on its VLAN', () => {
+  // The WAN's VLAN is 2 on both routers, on the CPU port device `wanCpu`.
+  it.each<[string, (r: Rig, wanCpu: string) => void]>([
+    ['a VLAN stacked on it, as some providers need', (r, c) => (r.network.wan!.device = r.network.wan6!.device = `${c}.2.35`)],
+    ['a device over it with another address', (r, c) => {
+      r.network.m = section('device', 'm', 40, { name: 'wanmac', type: 'macvlan', ifname: `${c}.2` });
+      r.network.wan!.device = r.network.wan6!.device = 'wanmac';
+    }],
+    ['a VLAN device declared under its own name', (r, c) => {
+      r.network.m = section('device', 'm', 40, { name: 'uplink', type: '8021q', ifname: c, vid: '2' });
+      r.network.wan!.device = r.network.wan6!.device = 'uplink';
+    }],
+    ['a provider VLAN over a declared device', (r, c) => {
+      r.network.m = section('device', 'm', 40, { name: 'uplink', type: '8021q', ifname: c, vid: '2' });
+      r.network.t = section('device', 't', 41, { name: 'isp', type: '8021q', ifname: 'uplink', vid: '35' });
+      r.network.wan!.device = r.network.wan6!.device = 'isp';
+    }],
+  ])('%s: still the internet side', (_, change) => {
+    for (const [make, wanCpu] of [[wr, 'eth0'], [wdr, 'eth0']] as const) {
+      const r = make();
+      change(r, wanCpu);
+      const sw = read(r);
+      expect(canEdit(sw)).toBe(true);
+      const wan = sw.ports.find((p) => p.name === 'wan')!;
+      expect(wan).toMatchObject({ role: 'wan', profile: { tagged: [] } });
+      expect(sw.vlans.map((v) => v.vid)).toEqual([1]);
+      expect(sw.chip!.edit!.reserved).toContain(2);
+      const { rig } = withNetwork(r);
+      // The new network never reaches the internet port.
+      expect(ar8327(rig.network)[wan.num!]).toEqual(ar8327(r.network)[wan.num!]);
+      expect(vlanSection(rig.network, '10')!.ports).not.toMatch(new RegExp(`(^| )${wan.num}t?( |$)`));
+    }
+  });
+});
+
 describe('layouts made in LuCI', () => {
   it('edits around a VLAN shared with the internet port (TV from the provider)', () => {
     const r = wr();
@@ -343,6 +381,80 @@ describe('layouts made in LuCI', () => {
     expect(n.sv).toMatchObject({ vlan: '3', vid: '40', ports: '1t 0t' });
   });
 
+  it('a VLAN device declared as a section follows a new ID with its `vid`', () => {
+    const r = wr();
+    r.network.sv = section('switch_vlan', 'sv', 30, { device: 'switch0', vlan: '3', vid: '10', ports: '1t 0t' });
+    r.network.d10 = section('device', 'd10', 31, { name: 'eth1.10', type: '8021q', ifname: 'eth1', vid: '10' });
+    r.network.cams = section('interface', 'cams', 32, { device: 'eth1.10', proto: 'static', ipaddr: '192.168.3.1', netmask: '255.255.255.0' });
+    const sw = read(r);
+    expect(vlanOf(sw, 'cams')?.vid).toBe(10);
+    const n = stage(r, firewall(), {}, renumberOps(sw, 10, 30, r.network)).network!;
+    expect(n.sv).toMatchObject({ vid: '30' });
+    expect(n.d10).toMatchObject({ name: 'eth1.30', vid: '30', ifname: 'eth1' });
+    expect(n.cams!.device).toBe('eth1.30');
+    expect(vlanOf(read({ ...r, network: n }), 'cams')?.vid).toBe(30);
+  });
+
+  it('one declared under a name of its own keeps the name, and goes with its network', () => {
+    const r = wr();
+    r.network.sv = section('switch_vlan', 'sv', 30, { device: 'switch0', vlan: '3', vid: '10', ports: '1t 0t' });
+    r.network.d10 = section('device', 'd10', 31, { name: 'camnet', type: '8021q', ifname: 'eth1', vid: '10' });
+    r.network.cams = section('interface', 'cams', 32, { device: 'camnet', proto: 'static', ipaddr: '192.168.3.1', netmask: '255.255.255.0' });
+    const sw = read(r);
+    expect(vlanOf(sw, 'cams')?.vid).toBe(10);
+    const n = stage(r, firewall(), {}, renumberOps(sw, 10, 30, r.network)).network!;
+    expect(n.d10).toMatchObject({ name: 'camnet', vid: '30', ifname: 'eth1' });
+    expect(n.cams!.device).toBe('camnet');
+    expect(vlanOf(read({ ...r, network: n }), 'cams')?.vid).toBe(30);
+
+    const gone = stage(r, firewall(), {}, deleteNetworkOps('cams', { sw, network: r.network, dhcp: {}, firewall: firewall() })).network!;
+    expect(gone.sv ?? gone.d10 ?? gone.cams).toBeUndefined();
+    // Its ID cannot be given to another network while the device is there.
+    delete r.network.sv;
+    delete r.network.cams;
+    expect(validateNewNetwork(draft({ vid: '10' }), { sw: read(r), network: r.network, dhcp: {}, firewall: firewall(), others: [] }).vid).toMatch(/in use/);
+  });
+
+  it.each<[string, (r: Rig) => void]>([
+    ['a VLAN stacked on one of its networks', (r) => (r.network.x = section('interface', 'x', 40, { device: 'eth1.10.7', proto: 'none' }))],
+    ['a device over one of its networks', (r) => (r.network.x = section('device', 'x', 40, { name: 'mv0', type: 'macvlan', ifname: 'eth1.10' }))],
+    ['a VLAN stacked on the LAN', (r) => (r.network.x = section('interface', 'x', 40, { device: 'eth1.1.7', proto: 'none' }))],
+  ])('is read-only with %s: it would have to follow a new ID', (_, change) => {
+    const r = wr();
+    r.network.sv = section('switch_vlan', 'sv', 30, { device: 'switch0', vlan: '3', vid: '10', ports: '1t 0t' });
+    change(r);
+    expect(canEdit(read(r))).toBe(false);
+  });
+
+  it('the LAN keeps its VLAN ID, whichever network on it is edited', () => {
+    const { rig } = withNetwork(wr());
+    rig.network.mgmt = section('interface', 'mgmt', 40, { device: 'br-lan', proto: 'static', ipaddr: '10.9.9.1', netmask: '255.255.255.0' });
+    const sw = read(rig);
+    expect(vlanOf(sw, 'mgmt')?.vid).toBe(1);
+    expect(renumberable(sw, 'mgmt')).toBeUndefined();
+    expect(renumberable(sw, 'lan')).toBeUndefined();
+    expect(renumberable(sw, 'iot')?.vid).toBe(10);
+    // Not even when asked to.
+    expect(renumberOps(sw, 1, 30, rig.network)).toEqual([]);
+  });
+
+  it('stops at the end of the chip’s VLAN table', () => {
+    const r = wr();
+    r.live = { ...r.live, vlans: 4 };
+    expect(read(r).chip!.edit!.full).toBe(false);
+    const { rig } = withNetwork(r);
+    // Places 1 to 3 are taken (0 is not used): no fourth VLAN.
+    expect(vlanSection(rig.network, '10')!.vlan).toBe('3');
+    const sw = read(rig);
+    expect(sw.chip!.edit!.full).toBe(true);
+    const ctx = { sw, network: rig.network, dhcp: {}, firewall: firewall(), others: [] };
+    expect(validateNewNetwork(draft({ name: 'cams', vid: '20', address: '192.168.20.1', rangeStart: '192.168.20.100', rangeEnd: '192.168.20.200' }), ctx).vid).toMatch(/no room/);
+    expect(switchOps(sw, { ...currentPlan(sw), vlans: [...currentPlan(sw).vlans, { vid: 20, networks: [] }] }, rig.network)).toEqual([]);
+    // A section the table has no place for never reached the chip: not a layout netui knows.
+    rig.live = { ...rig.live, vlans: 3 };
+    expect(canEdit(read(rig))).toBe(false);
+  });
+
   it('refuses names and IDs that are taken outside its networks', () => {
     const r = wr();
     r.network.d = section('device', 'd', 30, { name: 'br-iot', type: 'bridge' });
@@ -363,6 +475,24 @@ describe('the rest of netui on a switch chip', () => {
     expect(hasVlans(gw)).toBe(false);
     // The same answer sync gets from the config alone.
     expect(gatewayVlans(normalizeSwitch(rig.network, undefined, undefined, undefined))).toEqual(gw);
+  });
+
+  it('access point views name networks by the LAN bridge, whatever the chip calls its VLANs', () => {
+    // The LAN as VLAN 5 on the chip, and another network with ID 1.
+    const r = wr();
+    Object.assign(vlanSection(r.network, '1')!, { vid: '5' });
+    r.network.cfg030f15!.ports = ['eth1.5'];
+    const { rig } = withNetwork(r, { vid: '1' });
+    const sw = read(rig);
+    expect(sw.vlans.map((v) => [v.vid, v.networks])).toEqual([[1, ['iot']], [5, ['lan']]]);
+    expect(gatewayVlans(sw)).toEqual({ lan: 1, vlans: [{ vid: 1, networks: ['lan'] }] });
+    // An access point's LAN ports are on its VLAN 1: the LAN, not the chip's VLAN 1.
+    expect(vlanLabel(apView(sw), 1)).toBe('LAN');
+    expect(vlanLabel(sw, 1)).toBe('IoT (1)');
+    expect(apView(apView(sw))).toEqual(apView(sw));
+    // A router without such a chip is its own view.
+    const plain = normalizeSwitch(rig.network, undefined, undefined, undefined);
+    expect(apView(plain)).toBe(plain);
   });
 
   it('a mesh is not told to carry a VLAN its bridge does not have', () => {

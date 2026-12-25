@@ -73,6 +73,33 @@ describe('a chip netui edits', () => {
   });
 });
 
+describe('while it is not known whether the chip can be edited', () => {
+  it('says nothing about LuCI until the chip has answered', async () => {
+    start('Atheros AR8327');
+    // The chip's answer never comes.
+    router.overrides.unshift((c) => (c.object === 'netui.traffic' && c.method === 'switch' ? new Promise(() => {}) : undefined));
+    renderApp('#/settings/ports');
+    await screen.findByRole('button', { name: 'Port lan2' });
+    expect(screen.queryByText(/older switch chip/)).toBeNull();
+
+    location.hash = '#/settings/networks';
+    await screen.findByText('192.168.2.1');
+    expect(screen.queryByRole('link', { name: /New network in LuCI/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Add Network' })).toBeNull();
+  });
+
+  it('says so when the chip cannot be read, not that the chip is unknown', async () => {
+    start('Atheros AR8327');
+    router.overrides.unshift((c) => (c.object === 'netui.traffic' && c.method === 'switch' ? new Error('no answer') : undefined));
+    renderApp('#/settings/ports');
+    await screen.findByText(/switch chip could not be read/, undefined, { timeout: 8000 });
+    expect(screen.queryByText(/does not edit this chip/)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Port lan2' }));
+    await screen.findByText(/switch layout is edited in LuCI/);
+    expect(screen.queryByRole('button', { name: 'Apply Changes' })).toBeNull();
+  });
+});
+
 describe('a chip netui does not edit', () => {
   it.each(['Atheros AR8216', undefined])('stays read-only: %s', async (model) => {
     start(model);
