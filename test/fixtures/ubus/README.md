@@ -68,5 +68,6 @@ front ports are switch port numbers, `eth0.1` and `eth0.2` both in a plain
 `br-lan`, wired to the gateway through its WAN port). `netui.agent.ports.json`
 is the agent's own answer: board.json's port roles, the switch's link states
 and the bridge port (or switch port) where the gateway's MAC was learned.
-`board.json` and `swconfig.switch0.show.txt` are the raw sources it reads.
+`board.json`, `swconfig.switch0.show.txt` and `swconfig.switch0.help.txt`
+(the chip's name and VLAN table size) are the raw sources it reads.
 Passphrases are redacted.

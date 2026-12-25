@@ -118,6 +118,7 @@ function GatewayPorts({
   network,
   pending,
   chipError,
+  chipUnknown,
 }: {
   sw: Switch;
   network: UciConfig | undefined;
@@ -125,6 +126,8 @@ function GatewayPorts({
   pending: boolean;
   /** The chip could not be read. */
   chipError: boolean;
+  /** The chip answered without saying what it is (a netui on the router older than this page). */
+  chipUnknown: boolean;
 }) {
   const { networks } = useNetworks();
   const [selected, setSelected] = useState<string | null>(null);
@@ -143,7 +146,11 @@ function GatewayPorts({
       {sw.unsupported && !pending && (
         <div class="mb-4">
           <Banner tone="warn" role="status">
-            {chipError ? 'The switch chip could not be read, so its ports are shown read-only for now.' : UNSUPPORTED[sw.unsupported]}
+            {chipError
+              ? 'The switch chip could not be read, so its ports are shown read-only for now.'
+              : chipUnknown
+                ? 'netui could not tell which switch chip this router has, so its ports are shown read-only. If netui was just updated, reload this page.'
+                : UNSUPPORTED[sw.unsupported]}
           </Banner>
         </div>
       )}
@@ -177,7 +184,7 @@ function GatewayPorts({
 export function PortsPage() {
   const params = useParams<{ mac?: string }>();
   const [, navigate] = useLocation();
-  const { sw, chipPending, chipError, network, error } = useSwitch();
+  const { sw, chip, chipPending, chipError, network, error } = useSwitch();
   const managed = useManagedDevices(30_000);
   const devices = useMemo(() => sortDevices(managed.data ?? []), [managed.data]);
   const mac = params.mac ? normalizeMac(params.mac) : undefined;
@@ -230,7 +237,7 @@ export function PortsPage() {
       {!sw ? (
         loading
       ) : !mac ? (
-        <GatewayPorts sw={sw} network={network.data} pending={chipPending} chipError={chipError} />
+        <GatewayPorts sw={sw} network={network.data} pending={chipPending} chipError={chipError} chipUnknown={!!chip?.name && !chip.model} />
       ) : device ? (
         <Suspense fallback={loading}>
           <ApPortsView key={device.mac} device={device} sw={sw} />

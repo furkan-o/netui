@@ -8,7 +8,7 @@ import type { UciConfig, UciValue } from '../api/types';
 import { diffSection, list, sectionsOfType, str, type UciOp } from '../api/uci';
 import { hostOffset, networkAddress } from '../lib/ip';
 import { validateNetwork, wanNetworks, wanZoneName, type NetworkDraft, type Subnet } from './network';
-import { currentPlan, inUse, networkDevice, removeVlanPlan, renumberPlan, switchOps, takenVids, validateVid, vlanOf, type Switch } from './ports';
+import { canAddVlan, currentPlan, inUse, networkDevice, ownDevice, removeVlanPlan, renumberPlan, switchOps, takenVids, validateVid, vlanOf, type Switch } from './ports';
 import { gatewayVlans, meshVlanOps, withoutVlan, withVlan, type GatewayVlans } from './apPorts';
 import { MESH_SECTION } from './mesh';
 
@@ -63,14 +63,12 @@ export function validateNewNetwork(
   else if (ctx.network[d.name] || ctx.dhcp[d.name] || zoneNames(ctx.firewall).includes(d.name))
     e.name = `"${d.name}" is already used on this router.`;
   else {
-    // A device the network would get made for it (a switch chip: its own bridge).
-    const own = networkDevice(ctx.sw, d.name, 0);
-    if (own.ops.length && sectionsOfType(ctx.network, 'device').some((s) => str(s.name) === own.device))
-      e.name = `The device ${own.device} is already used on this router.`;
+    const own = ownDevice(ctx.sw, d.name);
+    if (own && sectionsOfType(ctx.network, 'device').some((s) => str(s.name) === own)) e.name = `The device ${own} is already used on this router.`;
   }
   const vidError = validateVid(d.vid, takenVids(ctx.sw));
   if (vidError) e.vid = vidError;
-  else if (ctx.sw.chip?.edit?.full) e.vid = 'The switch chip has no room for another VLAN.';
+  else if (!canAddVlan(ctx.sw)) e.vid = 'The switch chip has no room for another VLAN.';
   return e;
 }
 
@@ -89,6 +87,8 @@ export function createNetworkOps(
   ctx: { sw: Switch; network: UciConfig; firewall: UciConfig; wireless?: UciConfig },
 ): UciOp[] {
   const { sw, network, firewall } = ctx;
+  // Nothing at all rather than a network without its VLAN (validateNewNetwork says why).
+  if (!canAddVlan(sw)) return [];
   const vid = Number(d.vid);
   const plan = currentPlan(sw);
   plan.vlans.push({ vid, networks: [] });

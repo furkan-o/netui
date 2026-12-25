@@ -10,7 +10,7 @@ import wdrNetwork from '../../test/fixtures/ubus/ap/tl-wdr4300/uci.get.network.j
 import wdrSwitch from '../../test/fixtures/ubus/ap/tl-wdr4300/netui.traffic.switch.json';
 import { ar8327 } from '../../test/ar8327';
 import { FakeRouter, stageOn } from '../../test/fakeRouter';
-import type { BoardJson, SwitchState, UciConfig, UciSection } from '../api/types';
+import type { BoardJson, BoardSwitch, SwitchState, UciConfig, UciSection } from '../api/types';
 import type { UciOp } from '../api/uci';
 import { apView, gatewayVlans, hasVlans } from './apPorts';
 import { wan2Ports } from './multiwanEdit';
@@ -39,7 +39,9 @@ interface Rig {
   live: SwitchState;
   cpu: string;
 }
-const chipInfo = { model: 'Atheros AR8327', vlans: 4096 };
+// The TL-WR1043ND v2 was recorded before the plugin named the chip; it has the
+// same one as the TL-WDR4300, whose recording says so.
+const chipInfo = { model: (wdrSwitch as SwitchState).model, vlans: (wdrSwitch as SwitchState).vlans };
 const RIGS: Record<string, () => Rig> = {
   'TL-WR1043ND v2': () => ({
     network: structuredClone(wrNetwork.values) as unknown as UciConfig,
@@ -54,7 +56,7 @@ const RIGS: Record<string, () => Rig> = {
     network.lan = section('interface', 'lan', 3, { device: 'br-lan', proto: 'static', ipaddr: '192.168.1.1', netmask: '255.255.255.0' });
     network.wan = section('interface', 'wan', 20, { device: 'eth0.2', proto: 'dhcp' });
     network.wan6 = section('interface', 'wan6', 21, { device: 'eth0.2', proto: 'dhcpv6' });
-    return { network, board: wdrBoard as unknown as BoardJson, live: { ...(wdrSwitch as unknown as SwitchState), ...chipInfo }, cpu: 'eth0' };
+    return { network, board: wdrBoard as unknown as BoardJson, live: wdrSwitch as unknown as SwitchState, cpu: 'eth0' };
   },
 };
 const wr = RIGS['TL-WR1043ND v2']!;
@@ -295,6 +297,15 @@ describe('a switch chip netui does not edit', () => {
     readOnly(change);
   });
 
+  it('still shows the internet port as that, whatever the connection is built on', () => {
+    const r = wr();
+    r.live = { ...r.live, model: 'Atheros AR8216' };
+    r.network.wan!.device = r.network.wan6!.device = 'eth0.2.35';
+    const sw = read(r);
+    expect(canEdit(sw)).toBe(false);
+    expect(sw.ports.find((p) => p.name === 'wan')).toMatchObject({ role: 'wan', wanLabel: 'WAN' });
+  });
+
   it('before the chip or the firewall has been read', () => {
     const r = wr();
     expect(canEdit(chipSwitch(normalizeSwitch(r.network, firewall(), undefined, r.board), r.network, firewall(), r.board, undefined))).toBe(false);
@@ -334,6 +345,50 @@ describe('the internet connection on something built on its VLAN', () => {
       expect(ar8327(rig.network)[wan.num!]).toEqual(ar8327(r.network)[wan.num!]);
       expect(vlanSection(rig.network, '10')!.ports).not.toMatch(new RegExp(`(^| )${wan.num}t?( |$)`));
     }
+  });
+});
+
+describe('a board that does not number its LAN ports', () => {
+  // As some boards' board.json has it: four ports with the role "lan" and no index.
+  const unnumbered = () => {
+    const r = wdr();
+    r.board = structuredClone(r.board);
+    for (const p of (r.board.switch!.switch0 as BoardSwitch).ports) delete p.index;
+    return r;
+  };
+
+  it('gives each port a name of its own, by its number on the chip', () => {
+    const sw = read(unnumbered());
+    expect(sw.ports.map((p) => [p.name, p.num])).toEqual([
+      ['lan-p2', 2],
+      ['lan-p3', 3],
+      ['lan-p4', 4],
+      ['lan-p5', 5],
+      ['wan', 1],
+    ]);
+    expect(canEdit(sw)).toBe(true);
+  });
+
+  it('changes the one port asked for, and nothing when nothing is asked', () => {
+    const r = unnumbered();
+    // Port 5 on a network of its own, made in LuCI.
+    vlanSection(r.network, '1')!.ports = '2 3 4 0t';
+    r.network.sv = section('switch_vlan', 'sv', 30, { device: 'switch0', vlan: '3', vid: '10', ports: '5 0t' });
+    const sw = read(r);
+    expect(switchOps(sw, currentPlan(sw), r.network)).toEqual([]);
+    const plan = currentPlan(sw);
+    plan.profiles['lan-p3'] = { native: 10, tagged: [] };
+    const chip = ar8327(stage(r, firewall(), {}, switchOps(sw, plan, r.network)).network!);
+    expect([2, 3, 4, 5].map((n) => chip[n]!.native)).toEqual([1, 10, 1, 10]);
+  });
+
+  it('tells ports apart that a board gives one number, too', () => {
+    const r = wdr();
+    r.board = structuredClone(r.board);
+    for (const p of (r.board.switch!.switch0 as BoardSwitch).ports) if (p.role === 'lan') p.index = 1;
+    const sw = read(r);
+    expect(sw.ports.map((p) => p.name)).toEqual(['lan1-p2', 'lan1-p3', 'lan1-p4', 'lan1-p5', 'wan']);
+    expect(canEdit(sw)).toBe(true);
   });
 });
 
@@ -415,6 +470,21 @@ describe('layouts made in LuCI', () => {
     expect(validateNewNetwork(draft({ vid: '10' }), { sw: read(r), network: r.network, dhcp: {}, firewall: firewall(), others: [] }).vid).toMatch(/in use/);
   });
 
+  it('leaves an 802.1ad device with the same number alone: another kind of tag', () => {
+    const r = wr();
+    r.network.sv = section('switch_vlan', 'sv', 30, { device: 'switch0', vlan: '3', vid: '10', ports: '1t 0t' });
+    r.network.cams = section('interface', 'cams', 31, { device: 'eth1.10', proto: 'static', ipaddr: '192.168.3.1', netmask: '255.255.255.0' });
+    r.network.ad = section('device', 'ad', 32, { name: 'svc', type: '8021ad', ifname: 'eth1', vid: '10' });
+    r.network.carrier = section('interface', 'carrier', 33, { device: 'svc', proto: 'none' });
+    const sw = read(r);
+    expect(vlanOf(sw, 'cams')?.networks).toEqual(['cams']);
+    const moved = stage(r, firewall(), {}, renumberOps(sw, 10, 30, r.network)).network!;
+    expect(moved.ad).toEqual(r.network.ad);
+    const gone = stage(r, firewall(), {}, deleteNetworkOps('cams', { sw, network: r.network, dhcp: {}, firewall: firewall() })).network!;
+    expect(gone.ad).toEqual(r.network.ad);
+    expect(gone.carrier).toEqual(r.network.carrier);
+  });
+
   it.each<[string, (r: Rig) => void]>([
     ['a VLAN stacked on one of its networks', (r) => (r.network.x = section('interface', 'x', 40, { device: 'eth1.10.7', proto: 'none' }))],
     ['a device over one of its networks', (r) => (r.network.x = section('device', 'x', 40, { name: 'mv0', type: 'macvlan', ifname: 'eth1.10' }))],
@@ -450,6 +520,8 @@ describe('layouts made in LuCI', () => {
     const ctx = { sw, network: rig.network, dhcp: {}, firewall: firewall(), others: [] };
     expect(validateNewNetwork(draft({ name: 'cams', vid: '20', address: '192.168.20.1', rangeStart: '192.168.20.100', rangeEnd: '192.168.20.200' }), ctx).vid).toMatch(/no room/);
     expect(switchOps(sw, { ...currentPlan(sw), vlans: [...currentPlan(sw).vlans, { vid: 20, networks: [] }] }, rig.network)).toEqual([]);
+    // And no network without its VLAN: nothing at all is written.
+    expect(createNetworkOps(draft({ name: 'cams', vid: '20' }), { sw, network: rig.network, firewall: firewall() })).toEqual([]);
     // A section the table has no place for never reached the chip: not a layout netui knows.
     rig.live = { ...rig.live, vlans: 3 };
     expect(canEdit(read(rig))).toBe(false);

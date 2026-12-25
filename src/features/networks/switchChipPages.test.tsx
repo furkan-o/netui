@@ -101,10 +101,14 @@ describe('while it is not known whether the chip can be edited', () => {
 });
 
 describe('a chip netui does not edit', () => {
-  it.each(['Atheros AR8216', undefined])('stays read-only: %s', async (model) => {
+  it.each([
+    ['Atheros AR8216', /does not edit this chip/],
+    // A netui on the router from before it named the chip.
+    [undefined, /could not tell which switch chip/],
+  ])('stays read-only: %s', async (model, why) => {
     start(model);
     renderApp('#/settings/ports');
-    await screen.findByText(/older switch chip/);
+    await screen.findByText(why);
     fireEvent.click(await screen.findByRole('button', { name: 'Port lan2' }));
     await screen.findByText(/switch layout is edited in LuCI/);
     expect(screen.queryByRole('button', { name: 'Apply Changes' })).toBeNull();

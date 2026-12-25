@@ -1,5 +1,7 @@
 {
   "name": "switch0",
+  "model": "Atheros AR8327",
+  "vlans": 4096,
   "ports": [
     {
       "num": 0,

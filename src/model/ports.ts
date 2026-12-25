@@ -120,9 +120,15 @@ export interface ChipEdit {
   fixed: number;
   /** The chip's VLAN table has no room for another VLAN. */
   full: boolean;
-  /** The ops turning the layout into `plan`. */
+  /**
+   * The ops turning the layout into `plan`. None for a plan it does not
+   * carry out (a new VLAN when `full`, another ID for the `fixed` one):
+   * callers that add more ops of their own check those first.
+   */
   ops: (plan: SwitchPlan) => UciOp[];
-  /** The bridge a new network on VLAN `vid` gets: LAN and WAN keep theirs. */
+  /** The device a new network gets: a bridge of its own (LAN and WAN keep theirs). */
+  bridgeName: (name: string) => string;
+  /** That bridge on VLAN `vid`, and the ops that make it. */
   bridge: (name: string, vid: number) => { device: string; ops: UciOp[] };
 }
 
@@ -136,6 +142,12 @@ export const takenVids = (sw: Switch): number[] => [...sw.vlans.map((v) => v.vid
 export function networkDevice(sw: Switch, name: string, vid: number): { device: string; ops: UciOp[] } {
   return sw.chip?.edit?.bridge(name, vid) ?? { device: `${sw.bridge}.${vid}`, ops: [] };
 }
+
+/** A device made for a new network called `name`, where the layout makes one (a switch chip: its own bridge). */
+export const ownDevice = (sw: Switch, name: string): string | undefined => sw.chip?.edit?.bridgeName(name);
+
+/** Another VLAN can be added. */
+export const canAddVlan = (sw: Switch) => !sw.chip?.edit?.full;
 
 /** The VLAN of a network whose ID can be changed here. */
 export function renumberable(sw: Switch, networkId: string): Vlan | undefined {

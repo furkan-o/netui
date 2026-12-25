@@ -126,17 +126,32 @@ for (let n in b.r?.neigh ?? [])
 		// which the router makes at boot; in a container the link dangles.
 		system('mkdir -p /tmp/sysinfo');
 		writefile('/etc/board.json', readfile(`${SRC}/test/fixtures/ubus/ap/tl-wdr4300/board.json`));
-		// Answers the reads the plugin makes from the recorded `show`.
+		// Answers the reads the plugin makes from the recorded `show` and `help`.
 		const SHOW = `${SRC}/test/fixtures/ubus/ap/tl-wdr4300/swconfig.switch0.show.txt`;
-		writefile('/sbin/swconfig', `#!/bin/sh
+		const standin = (help) => {
+			writefile('/sbin/swconfig', `#!/bin/sh
 case "$1 $2 $3 $4 $5 $6" in
-"dev switch0 help   ") echo 'switch0: mdio.0(Atheros AR8327), ports: 7 (cpu @ 0), vlans: 4096'; echo '     --switch' ;;
+${help}
 "dev switch0 get arl_table  ") echo 'address resolution table'; grep '^Port [0-9]*: MAC' ${SHOW} ;;
 "dev switch0 port "*" get link") grep "link: port:$4 " ${SHOW} | sed 's/^[[:space:]]*link: //' ;;
 *) exit 1 ;;
 esac
 `);
-		system('chmod +x /sbin/swconfig');
+			system('chmod +x /sbin/swconfig');
+		};
+		// A swconfig that does not say what the chip is: the ports are read all
+		// the same, and it is not asked again with every call.
+		standin('');
+		const first = call('netui.traffic', 'switch');
+		standin(`"dev switch0 help   ") cat ${SRC}/test/fixtures/ubus/ap/tl-wdr4300/swconfig.switch0.help.txt ;;`);
+		const next = call('netui.traffic', 'switch');
+		check(first.r?.name == 'switch0' && length(first.r?.ports ?? []) == 6 && first.r?.model == null && next.r?.model == null,
+			'netui.traffic switch without a chip name: ports read, the name not asked for again at once', sprintf('%J %J', first.r?.model, next.r?.model));
+		let asked = 0;
+		for (let i = 1; i <= 80 && !asked; i++)
+			if (call('netui.traffic', 'switch').r?.model)
+				asked = i;
+		check(asked > 30, 'and asked for again after a while', `after ${asked} more calls`);
 	}
 	const sw = call('netui.traffic', 'switch');
 	const board = json(readfile('/etc/board.json') ?? '{}');

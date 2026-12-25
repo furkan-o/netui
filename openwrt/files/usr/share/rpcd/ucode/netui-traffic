@@ -46,20 +46,26 @@ function readInt(path) {
 // reads take 0.11 s together). POSIX regexes: no (?:) groups.
 // `model` is the driver's name for the chip ("Atheros AR8327") and `vlans` the
 // size of its VLAN table: whether netui may edit its VLANs depends on the chip
-// (src/model/switchChip.ts). They never change, so they are asked for once.
+// (src/model/switchChip.ts). They never change, so they are asked for once;
+// where swconfig does not say (no such command, another output), again only
+// every CHIP_RETRY calls: this runs with every poll, inside rpcd's one thread.
+const CHIP_RETRY = 60;
 let chip = null;
 
 function chip_of(name) {
-	if (chip?.name == name)
-		return chip;
+	if (chip?.name == name && (chip.model || --chip.wait > 0))
+		return chip.model ? chip : null;
+	chip = { name, wait: CHIP_RETRY };
 	const p = popen(`/sbin/swconfig dev ${name} help 2>/dev/null`);
 	if (!p)
 		return null;
 	const m = match(p.read('all') ?? '', /^[^\n(]*\(([^)\n]+)\), ports: [0-9]+ [^\n]*vlans: ([0-9]+)/);
 	p.close();
-	if (m)
-		chip = { name, model: m[1], vlans: +m[2] };
-	return m ? chip : null;
+	if (!m)
+		return null;
+	chip.model = m[1];
+	chip.vlans = +m[2];
+	return chip;
 }
 
 function switch_state() {
