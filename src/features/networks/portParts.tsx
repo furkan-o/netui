@@ -27,6 +27,8 @@ export interface ViewPort {
   irregular?: boolean;
   /** An access point's port to the gateway. */
   uplink?: boolean;
+  /** Set where the port shares a VLAN with the internet port (an older switch chip). */
+  locked?: string;
   profile: PortProfile;
 }
 
@@ -192,7 +194,7 @@ export function PortTable({
                 {p.role === 'wan' ? (
                   <Pill tone="accent">Internet</Pill>
                 ) : p.role === 'unused' ? (
-                  <span class="text-faint">Not in use</span>
+                  <span class="text-faint">{p.locked ? 'With the internet port' : 'Not in use'}</span>
                 ) : p.profile.native !== undefined ? (
                   <NetworkChip sw={sw} vid={p.profile.native} />
                 ) : (
@@ -242,6 +244,7 @@ export function PortEditor({
   sw,
   vids,
   bridge,
+  kind = 'bridge',
   details,
   readOnly,
   warnings,
@@ -255,6 +258,8 @@ export function PortEditor({
   /** VLANs this device carries. */
   vids: number[];
   bridge: string;
+  /** What `bridge` is: an older switch chip's ports are in a switch. */
+  kind?: 'bridge' | 'switch';
   details: [ComponentChildren, ComponentChildren][];
   /** Why this port cannot be changed here; editable when absent. */
   readOnly?: ComponentChildren;
@@ -346,7 +351,7 @@ export function PortEditor({
             <FormSection title="Tagged VLANs">
               {vids.length < 2 && draft.native !== '' ? (
                 <p class="py-2 text-muted">
-                  There is only one network on this bridge. Create a VLAN network under Networks to carry more than one
+                  There is only one network on this {kind}. Create a VLAN network under Networks to carry more than one
                   network over this port.
                 </p>
               ) : (
@@ -416,7 +421,7 @@ export function PortEditor({
             )}
             {changed && (
               <p class="py-3 text-xs text-muted">
-                Port changes restart the bridge, so devices on every port lose their connection for a few seconds.
+                Port changes restart the {kind}, so devices on every port lose their connection for a few seconds.
               </p>
             )}
           </>

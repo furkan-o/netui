@@ -38,6 +38,7 @@ describe('a chip netui edits', () => {
   it('adds a network, then gives it a port', async () => {
     const drawer = await addNetwork();
     expect(drawer.textContent).toContain('VLAN on switch0');
+    expect(screen.queryByRole('link', { name: /New network in LuCI/ })).toBeNull();
     expect(drawer.textContent).not.toMatch(/VLAN filtering/);
     fireEvent.click(within(drawer).getByRole('button', { name: 'Create Network' }));
     expect((await review()).textContent).toContain('br-iot');
@@ -48,6 +49,9 @@ describe('a chip netui edits', () => {
 
     location.hash = '#/settings/ports';
     fireEvent.click(await screen.findByRole('button', { name: 'Port lan2' }));
+    // The card is the chip's, with its VLANs.
+    expect(screen.getByRole('heading', { name: 'switch0' })).toBeTruthy();
+    expect(screen.getByText('Switch chip · 2 VLANs')).toBeTruthy();
     const port = await screen.findByRole('complementary');
     pick(port, 'Untagged traffic', '10');
     fireEvent.click(within(port).getByRole('tab', { name: 'Block All' }));
@@ -79,8 +83,11 @@ describe('while it is not known whether the chip can be edited', () => {
     // The chip's answer never comes.
     router.overrides.unshift((c) => (c.object === 'netui.traffic' && c.method === 'switch' ? new Promise(() => {}) : undefined));
     renderApp('#/settings/ports');
-    await screen.findByRole('button', { name: 'Port lan2' });
+    fireEvent.click(await screen.findByRole('button', { name: 'Port lan2' }));
     expect(screen.queryByText(/older switch chip/)).toBeNull();
+    // Nor in a port's panel, which only says it is not known yet.
+    await screen.findByText('Still reading the switch chip.');
+    expect(screen.queryByText(/edited in LuCI|set up in LuCI/)).toBeNull();
 
     location.hash = '#/settings/networks';
     await screen.findByText('192.168.2.1');
@@ -95,22 +102,23 @@ describe('while it is not known whether the chip can be edited', () => {
     await screen.findByText(/switch chip could not be read/, undefined, { timeout: 8000 });
     expect(screen.queryByText(/does not edit this chip/)).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Port lan2' }));
-    await screen.findByText(/switch layout is edited in LuCI/);
+    await screen.findByText('The switch chip could not be read.');
+    expect(screen.queryByText(/edited in LuCI/)).toBeNull();
     expect(screen.queryByRole('button', { name: 'Apply Changes' })).toBeNull();
   });
 });
 
 describe('a chip netui does not edit', () => {
   it.each([
-    ['Atheros AR8216', /does not edit this chip/],
+    ['Atheros AR8216', /does not edit this chip/, /switch layout is edited in LuCI/],
     // A netui on the router from before it named the chip.
-    [undefined, /could not tell which switch chip/],
-  ])('stays read-only: %s', async (model, why) => {
+    [undefined, /could not tell which switch chip.*reload this page/, /^netui could not tell which switch chip this router has\.$/],
+  ])('stays read-only: %s', async (model, why, onPort) => {
     start(model);
     renderApp('#/settings/ports');
     await screen.findByText(why);
     fireEvent.click(await screen.findByRole('button', { name: 'Port lan2' }));
-    await screen.findByText(/switch layout is edited in LuCI/);
+    await screen.findByText(onPort);
     expect(screen.queryByRole('button', { name: 'Apply Changes' })).toBeNull();
 
     location.hash = '#/settings/networks';

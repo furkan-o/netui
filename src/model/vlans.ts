@@ -25,11 +25,12 @@ export interface NewNetworkDraft extends NetworkDraft {
 
 /**
  * The mesh carries the LAN bridge's VLANs to access points: ops making it
- * carry `change`d ones. None on a switch chip, whose other networks are not
- * on that bridge (apPorts.ts apView).
+ * carry `change`d ones. None for a switch chip's own VLANs (an editor,
+ * ports.ts editView): those networks are not on that bridge, and access
+ * points get the LAN only.
  */
 function meshOps(sw: Switch, wireless: UciConfig | undefined, change: (gw: GatewayVlans) => GatewayVlans): UciOp[] {
-  return sw.chip ? [] : meshVlanOps(wireless, MESH_SECTION, change(gatewayVlans(sw)));
+  return sw.chip?.edit ? [] : meshVlanOps(wireless, MESH_SECTION, change(gatewayVlans(sw)));
 }
 
 export function newNetworkDraft(sw: Switch, subnets: Subnet[]): NewNetworkDraft {

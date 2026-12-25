@@ -50,6 +50,7 @@ export function WlanForm({
   radios,
   aps = false,
   networks,
+  routerOnly = [],
   isolated,
   wireless,
   onClose,
@@ -61,6 +62,8 @@ export function WlanForm({
   /** Access points are adopted: WiFi can be broadcast by them only. */
   aps?: boolean;
   networks: string[];
+  /** Networks access points do not get (not on this router's LAN bridge): WiFi on one is this router's only. */
+  routerOnly?: string[];
   /** Networks with a firewall zone of their own, for guest WiFi. */
   isolated: string[];
   wireless: UciConfig;
@@ -278,6 +281,12 @@ export function WlanForm({
               </select>
             )}
           </Field>
+          {(aps || apsOnly) && routerOnly.includes(draft.network) && (
+            <p class={apsOnly ? 'pb-2 text-xs text-warn' : 'pb-2 text-xs text-muted'} role="status">
+              Access points do not get the {networkLabel(draft.network)} network
+              {apsOnly ? ', so nothing would broadcast this WiFi: choose another network, or broadcast it from this router.' : ': only this router broadcasts this WiFi.'}
+            </p>
+          )}
           {!noRadios && (aps || apsOnly) && (
             <div role="radiogroup" aria-label="Broadcast from" class="space-y-2 py-2.5">
               <div class="text-muted">Broadcast from</div>

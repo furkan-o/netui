@@ -282,8 +282,7 @@ describe('an older switch chip as the gateway', () => {
 
   it('shows the ports on the case, not the CPU port and its VLAN devices', () => {
     const sw = chip(network(), board, live);
-    // A chip netui also edits (switchChip.test.ts): no longer read-only.
-    expect(sw.unsupported).toBeUndefined();
+    expect(sw.unsupported).toBe('swconfig');
     expect(sw.chip).toMatchObject({ name: 'switch0', cpus: [{ num: 0, device: 'eth0' }] });
     expect(sw.ports.map((p) => [p.name, p.num, p.role, p.carrier])).toEqual([
       ['lan1', 2, 'lan', true],

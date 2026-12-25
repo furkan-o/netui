@@ -4,7 +4,7 @@
 import type { BoardJson, BoardSwitch, BridgeHost, SwitchState, UciConfig, UciSection } from '../api/types';
 import { diffSection, list, sectionsOfType, str, type UciOp } from '../api/uci';
 import { wanNetworks } from './network';
-import { profileOf, roleIn, type Switch, type SwitchPlan, type SwitchPort, type Vlan } from './ports';
+import { VID_MAX, profileOf, roleIn, type Switch, type SwitchPlan, type SwitchPort, type Vlan } from './ports';
 
 const naturalSort = (a: string, b: string) => a.localeCompare(b, undefined, { numeric: true });
 const int = (v: unknown) => (typeof v === 'string' && /^\d+$/.test(v) ? Number(v) : undefined);
@@ -45,6 +45,9 @@ interface ChipVlan {
 interface Reading {
   name: string;
   cpus: { num: number; device: string }[];
+  /** CPU port number -> its device, and the devices. */
+  cpuOf: Map<number, string>;
+  cpuDevs: string[];
   ifaces: UciSection[];
   devices: UciSection[];
   bridges: UciSection[];
@@ -100,7 +103,7 @@ function readChip(network: UciConfig, firewall: UciConfig | undefined, name: str
     const index = int(s.vlan);
     const vid = s.vid === undefined ? index : int(s.vid);
     const tokens = list(s.ports).map((token): Token => ({ num: parseInt(token, 10), tagged: token.endsWith('t'), token }));
-    if (!index || !vid || vid > 4094 || (s.ports !== undefined && typeof s.ports !== 'string') || !tokens.every((t) => /^\d+t?$/.test(t.token)))
+    if (!index || !vid || vid > VID_MAX || (s.ports !== undefined && typeof s.ports !== 'string') || !tokens.every((t) => /^\d+t?$/.test(t.token)))
       plain = false;
     const cpu = tokens.filter((t) => cpuOf.has(t.num));
     const names = cpu[0] && vid ? namesOf(cpuOf.get(cpu[0].num)!, vid, cpu[0].tagged) : [];
@@ -120,7 +123,7 @@ function readChip(network: UciConfig, firewall: UciConfig | undefined, name: str
   if (!unique(vlans.map((v) => v.index)) || !unique(vlans.map((v) => v.vid))) plain = false;
   if (!vlans.every((v) => unique(members(v).map((p) => p.num)))) plain = false;
   if (!unique(vlans.flatMap((v) => members(v).filter((p) => !p.tagged).map((p) => p.num)))) plain = false;
-  return { name, cpus, ifaces, devices, bridges, declared, vlans, plain, wans: wanNetworks(firewall, network) };
+  return { name, cpus, cpuOf, cpuDevs, ifaces, devices, bridges, declared, vlans, plain, wans: wanNetworks(firewall, network) };
 }
 
 /**
@@ -129,7 +132,8 @@ function readChip(network: UciConfig, firewall: UciConfig | undefined, name: str
  * chips have two (TL-WR1043ND v2: eth1 for the LAN VLAN, eth0 for the WAN's):
  * each VLAN reaches the router on the CPU port that is in it. A layout
  * board.json does not describe (no CPU port) has no ports netui can show.
- * Where netui can also change the VLANs, the result says how (`editable`).
+ * Where netui can also change the chip's VLANs, `chip.editor` is the switch
+ * as the Ports and Networks pages edit it (ports.ts editView).
  */
 export function chipSwitch(sw: Switch, network: UciConfig, firewall: UciConfig | undefined, board: BoardJson | undefined, live: SwitchState | undefined): Switch {
   const swSection = sectionsOfType(network, 'switch')[0];
@@ -141,7 +145,8 @@ export function chipSwitch(sw: Switch, network: UciConfig, firewall: UciConfig |
   const reading = readChip(network, firewall, name, cpus);
   const bridgePorts = sw.section ? list(network[sw.section]?.ports) : [];
   const shown: Switch = { ...sw, ports: frontPorts(reading, layout, live, bridgePorts, sw.vlans), unsupported: 'swconfig', chip: { name, cpus } };
-  return editable(shown, reading, network, firewall, live) ?? shown;
+  const editor = editable(shown, reading, network, firewall, live);
+  return editor ? { ...shown, chip: { name, cpus, editor } } : shown;
 }
 
 /**
@@ -164,7 +169,9 @@ function frontPorts(r: Reading, layout: BoardSwitch, live: SwitchState | undefin
       const lanDev = mine.flatMap((v) => v.names).find((d) => bridgePorts.includes(d));
       const wan = mine.flatMap((v) => v.networks.filter((n) => r.wans.has(n)));
       const kind = lanDev ? 'lan' : wan.length ? 'wan' : 'unused';
-      const { profile, irregular } = lanDev ? profileOf(native?.names[0] ?? lanDev, vlans) : { profile: { tagged: [] }, irregular: false };
+      // Its part in the bridge, looked up under the name the bridge has its native VLAN's device by.
+      const member = (native && (native.names.find((n) => bridgePorts.includes(n)) ?? native.names[0])) ?? lanDev;
+      const { profile, irregular } = lanDev && member ? profileOf(member, vlans) : { profile: { tagged: [] }, irregular: false };
       const link = state?.ports?.find((x) => x.num === p.num);
       // Alone in its VLAN and in no other: that VLAN device's counters are its own.
       const alone = mine.length === 1 && native && native.ports.length === 1 && native.cpu[0]?.tagged;
@@ -234,9 +241,8 @@ export function onSwitchPorts(hosts: BridgeHost[] | undefined, sw: Switch | unde
 // WiFi can join it: what LuCI users make by hand, and nothing the LAN or the
 // internet connection depends on is rewritten to add one.
 //
-// Only a chip listed here and only a layout understood in full is edited
-// (the result has no `unsupported`); anything else stays read-only, as it was
-// before. What the drivers do
+// Only a chip listed here and only a layout understood in full is edited;
+// anything else stays read-only, as it was before. What the drivers do
 // (openwrt/openwrt, generic ar8216.c and ar8327.c, ramips esw_rt3050.c):
 //   AR8327, AR8337  a port can be untagged in one VLAN and tagged in others
 //   AR8216 family, AR724x/AR933x built-in, rt305x  it cannot: tagging a
@@ -249,12 +255,13 @@ const EDITABLE_CHIPS = ['Atheros AR8327', 'Atheros AR8337'];
 type PlainVlan = ChipVlan & { index: number; vid: number };
 
 /**
- * `sw` with every VLAN of the chip and the means to change them, or undefined
- * where netui does not edit: an unknown chip, or a layout with anything in it
- * this model does not cover.
+ * The chip as an editor (ports.ts `chip.editor`): `sw` with the chip's VLANs,
+ * the front ports' part in them and the means to change them. Undefined where
+ * netui does not edit: an unknown chip, or a layout with anything in it this
+ * model does not cover.
  */
 function editable(sw: Switch, r: Reading, network: UciConfig, firewall: UciConfig | undefined, live: SwitchState | undefined): Switch | undefined {
-  const { name, ifaces, devices, bridges, declared } = r;
+  const { name, ifaces, devices, bridges, declared, cpuOf, cpuDevs } = r;
   if (!firewall || live?.name !== name || !EDITABLE_CHIPS.includes(live.model ?? '')) return undefined;
   const switches = sectionsOfType(network, 'switch');
   if (switches.length !== 1 || str(switches[0]!.enable_vlan) !== '1' || str(switches[0]!.reset) !== '1') return undefined;
@@ -268,8 +275,6 @@ function editable(sw: Switch, r: Reading, network: UciConfig, firewall: UciConfi
   // Ports are told apart by name from here on.
   if (new Set(sw.ports.map((p) => p.name)).size !== sw.ports.length) return undefined;
 
-  const cpuOf = new Map(r.cpus.map((c) => [c.num, c.device]));
-  const cpuDevs = [...cpuOf.values()];
   // The internet side: the WAN's VLANs, and any other the WAN port is in
   // (an ISP's TV or phone VLAN).
   const isWan = (v: PlainVlan) => v.networks.some((n) => r.wans.has(n));
@@ -299,8 +304,8 @@ function editable(sw: Switch, r: Reading, network: UciConfig, firewall: UciConfi
   const references = [
     ...ifaces.map((i) => str(i.device)),
     ...devices.flatMap((d) => [str(d.name), str(d.ifname), ...(str(d.type) === 'bridge' ? list(d.ports) : [])]),
-  ].filter((r): r is string => !!r);
-  if (references.some((r) => mineNames.some((n) => r.startsWith(`${n}.`)))) return undefined;
+  ].filter((ref): ref is string => !!ref);
+  if (references.some((ref) => mineNames.some((n) => ref.startsWith(`${n}.`)))) return undefined;
   if (devices.some((d) => str(d.type) !== 'bridge' && mineNames.includes(str(d.ifname) ?? ''))) return undefined;
 
   // VLAN IDs a new network must not take: any of the chip's outside `mine`,
@@ -310,10 +315,10 @@ function editable(sw: Switch, r: Reading, network: UciConfig, firewall: UciConfi
   const reserve = (vid: number | undefined) => {
     if (vid !== undefined && !mine.some((v) => v.vid === vid)) reserved.add(vid);
   };
-  for (const r of references) {
+  for (const ref of references) {
     // <cpu>.<vid>, also under a stacked device (eth0.2.35 is on VLAN 2).
-    const cpu = cpuDevs.find((c) => r.startsWith(`${c}.`));
-    if (cpu) reserve(int(r.slice(cpu.length + 1).split('.')[0]));
+    const cpu = cpuDevs.find((c) => ref.startsWith(`${c}.`));
+    if (cpu) reserve(int(ref.slice(cpu.length + 1).split('.')[0]));
   }
   for (const d of declared) reserve(int(d.vid));
 
@@ -339,7 +344,7 @@ function editable(sw: Switch, r: Reading, network: UciConfig, firewall: UciConfi
 
   /** The first free place in the chip's VLAN table, if it has one. */
   const freeIndex = (taken: Set<number>) => {
-    for (let i = 1; i < tableSize && i <= 4094; i++) if (!taken.has(i)) return i;
+    for (let i = 1; i < tableSize && i <= VID_MAX; i++) if (!taken.has(i)) return i;
     return undefined;
   };
 
@@ -419,6 +424,7 @@ function editable(sw: Switch, r: Reading, network: UciConfig, firewall: UciConfi
     ...sectionsOf(v).map((d): UciOp => ({ op: 'delete', config: 'network', section: d['.name'] })),
   ];
 
+  const bridgeName = (net: string) => `br-${net}`;
   const { unsupported: _, ...known } = sw;
   return {
     ...known,
@@ -434,10 +440,10 @@ function editable(sw: Switch, r: Reading, network: UciConfig, firewall: UciConfi
         fixed: lan.vid,
         full: freeIndex(new Set(all.map((v) => v.index))) === undefined,
         ops,
-        bridgeName: (net) => `br-${net}`,
+        bridgeName,
         bridge: (net, vid) => ({
-          device: `br-${net}`,
-          ops: [{ op: 'add', config: 'network', type: 'device', values: { name: `br-${net}`, type: 'bridge', ports: [`${cpuDev}.${vid}`] } }],
+          device: bridgeName(net),
+          ops: [{ op: 'add', config: 'network', type: 'device', values: { name: bridgeName(net), type: 'bridge', ports: [`${cpuDev}.${vid}`] } }],
         }),
       },
     },

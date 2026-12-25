@@ -4,7 +4,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { deviceBackup, deviceCredentials, forgetDevice, relay, renameDevice, syncDevices } from '../../api/devices';
 import { deviceKeys, useDeviceLinks, useDeviceNetwork, useDeviceRadios, useDeviceSystem, useUci } from '../../api/queries';
 import { useApply } from '../../api/useApply';
-import { apView, gatewayVlans, hasVlans } from '../../model/apPorts';
+import { gatewayVlans, hasVlans } from '../../model/apPorts';
 import { vlanLabel } from '../../components/vlanStyle';
 import type { DeviceBackup, DeviceCredentials, ManagedDevice, SyncOutcome } from '../../api/types';
 import { apAddressKind, olderAgents, reserveApOps } from '../../model/devices';
@@ -193,9 +193,7 @@ function AddressRow({ device }: { device: ManagedDevice }) {
 /** One line about the access point's ports; they are edited on the Ports page. */
 function PortsSummary({ mac, online, monitor }: { mac: string; online: boolean; monitor: boolean }) {
   const net = useDeviceNetwork(mac, online);
-  const gateway = useSwitch().sw;
-  // Network names as the access point's VLAN IDs mean them.
-  const sw = gateway && apView(gateway);
+  const { sw } = useSwitch();
   const ap = net.data?.layout;
   let text: string;
   if (!online) text = 'The device is offline.';

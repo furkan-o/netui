@@ -402,6 +402,24 @@ describe('WiFi broadcast by access points only', () => {
     seedDevices(router, { managed: [recorded.device] });
   };
 
+  it('says when access points do not get the WiFi’s network', async () => {
+    await seedAp();
+    // A network on a bridge of its own: access points carry the LAN bridge only.
+    const network = router.configs.network!;
+    network.brcams = { '.type': 'device', '.name': 'brcams', '.anonymous': false, '.index': 90, name: 'br-cams', type: 'bridge', ports: ['eth9'] };
+    network.cams = { '.type': 'interface', '.name': 'cams', '.anonymous': false, '.index': 91, device: 'br-cams', proto: 'static', ipaddr: ['10.231.9.1/24'] };
+    renderApp('#/settings/wifi', fastDeps());
+    fireEvent.click(await screen.findByRole('button', { name: 'Add WiFi Network' }));
+    const form = await screen.findByRole('complementary', { name: 'Add WiFi Network' });
+    expect(within(form).queryByText(/Access points do not get/)).toBeNull();
+    pick(form, 'Network', 'cams');
+    expect(within(form).getByText(/Access points do not get the cams network: only this router broadcasts this WiFi/i)).toBeTruthy();
+    fireEvent.click(within(form).getByRole('radio', { name: /Access points only/ }));
+    expect(within(form).getByText(/nothing would broadcast this WiFi/)).toBeTruthy();
+    pick(form, 'Network', 'lan');
+    expect(within(form).queryByText(/Access points do not get/)).toBeNull();
+  });
+
   it('creates one on the access-point bands, and says which access points broadcast it', async () => {
     await seedAp();
     renderApp('#/settings/wifi', fastDeps());

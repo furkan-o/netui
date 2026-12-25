@@ -5,6 +5,8 @@ import { usePackages } from '../../api/packages';
 import { useApply } from '../../api/useApply';
 import { useApBroadcasts, useClients, useNetworks } from '../../model/hooks';
 import { networkLabel } from '../../model/network';
+import { gatewayVlans } from '../../model/apPorts';
+import { normalizeSwitch } from '../../model/ports';
 import {
   SECURITY_LABEL,
   bssTransitionBlock,
@@ -107,7 +109,15 @@ export function WifiPage() {
   const devices = useMemo(() => all?.filter((d) => !d.monitor), [all]);
   const aps = !!devices?.length;
   const broadcasts = useApBroadcasts(devices);
-  const { networks } = useNetworks();
+  const { networks, network } = useNetworks();
+  // Access points get the networks on this router's LAN bridge (the rule the
+  // gateway's sync follows, from the config alone); WiFi on any other network
+  // is this router's only.
+  const routerOnly = useMemo(() => {
+    if (!network.data || !networks) return [];
+    const carried = new Set(gatewayVlans(normalizeSwitch(network.data, undefined, undefined, undefined)).vlans.flatMap((v) => v.networks));
+    return networks.map((n) => n.id).filter((id) => !carried.has(id));
+  }, [network.data, networks]);
   const wireless = useUci('wireless').data;
   const [sel, setSel] = useState<Selection>(null);
   const [share, setShare] = useState<string | null>(null);
@@ -334,6 +344,7 @@ export function WifiPage() {
           radios={radios}
           aps={aps}
           networks={networkIds}
+          routerOnly={routerOnly}
           isolated={isolated}
           wireless={wireless}
           onClose={() => setSel(null)}
@@ -347,6 +358,7 @@ export function WifiPage() {
           radios={radios}
           aps={aps}
           networks={networkIds}
+          routerOnly={routerOnly}
           isolated={isolated}
           wireless={wireless}
           onClose={() => setSel(null)}

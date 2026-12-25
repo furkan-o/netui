@@ -5,7 +5,7 @@ import type { UciConfig } from '../../api/types';
 import { useManagedDevices } from '../../api/queries';
 import { useApply } from '../../api/useApply';
 import { useNetworks, useSwitch } from '../../model/hooks';
-import { currentPlan, switchOps, vlanOf, type PortProfile, type Switch, type SwitchPort } from '../../model/ports';
+import { currentPlan, editView, switchOps, vlanOf, type PortProfile, type Switch, type SwitchPort } from '../../model/ports';
 import { sortDevices } from '../../model/devices';
 import { normalizeMac } from '../../lib/mac';
 import { IconExternal } from '../../components/icons';
@@ -20,7 +20,7 @@ const ApPortsView = lazy(() => import('./ApPortsView').then((m) => ({ default: m
 const LUCI_DEVICES = '/cgi-bin/luci/admin/network/network';
 
 const UNSUPPORTED: Record<NonNullable<Switch['unsupported']>, string> = {
-  swconfig: "This router has an older switch chip (swconfig), and netui does not edit this chip or this layout. Its VLANs are set up in LuCI.",
+  swconfig: 'This router has an older switch chip (swconfig), and netui does not edit this chip or this layout. Its VLANs are set up in LuCI.',
   'no-bridge': 'This router has no LAN bridge, so there are no port settings to change here.',
   custom:
     'The LAN bridge has interfaces netui cannot place on a VLAN (made in LuCI or by hand). Port settings are shown read-only; change them in LuCI.',
@@ -31,17 +31,21 @@ function GatewayPortForm({
   sw,
   network,
   mgmt,
+  readOnly,
   onClose,
 }: {
   port: SwitchPort;
   sw: Switch;
   network: UciConfig;
+  /** Why no port of this switch can be changed here. */
+  readOnly?: string;
   /** VLAN of the network this page was loaded from, if it is on the bridge. */
   mgmt?: { vid: number; name: string };
   onClose: () => void;
 }) {
   const apply = useApply();
-  const chip = sw.chip?.name;
+  // The chip's own VLANs are shown (an editor): say "switch", not "bridge".
+  const chip = sw.chip?.edit ? sw.chip.name : undefined;
   const planFor = (next: PortProfile) => {
     const plan = currentPlan(sw);
     plan.profiles[port.name] = next;
@@ -89,13 +93,12 @@ function GatewayPortForm({
       sw={sw}
       vids={sw.vlans.map((v) => v.vid)}
       bridge={chip ?? sw.bridge}
-      details={[[chip ? 'Switch' : 'Bridge', port.role === 'lan' ? (chip ?? sw.bridge) : port.role === 'wan' ? 'Internet uplink' : 'Not in use']]}
+      kind={chip ? 'switch' : 'bridge'}
+      details={[[chip ? 'Switch' : 'Bridge', port.role === 'lan' ? (chip ?? sw.bridge) : port.role === 'wan' ? 'Internet uplink' : port.locked ? 'Shared with the internet port' : 'Not in use']]}
       readOnly={
         port.role === 'wan'
           ? 'This port carries the internet connection. Change it under Internet or in LuCI.'
-          : sw.unsupported
-            ? "This router's switch layout is edited in LuCI."
-            : port.locked
+          : (readOnly ?? port.locked)
       }
       warnings={warnings}
       busy={apply.busy}
@@ -141,16 +144,27 @@ function GatewayPorts({
   }, [networks, sw]);
 
   const vids = sw.vlans.map((v) => v.vid);
+  // Why nothing can be changed, for the banner and (shorter) for a port's panel.
+  const why: { banner?: string; port: string } | undefined = !sw.unsupported
+    ? undefined
+    : pending
+      ? { port: 'Still reading the switch chip.' }
+      : chipError
+        ? { banner: 'The switch chip could not be read, so its ports are shown read-only for now.', port: 'The switch chip could not be read.' }
+        : chipUnknown
+          ? {
+              banner:
+                'netui could not tell which switch chip this router has, so its ports are shown read-only. If netui was just updated, reload this page.',
+              port: 'netui could not tell which switch chip this router has.',
+            }
+          : { banner: UNSUPPORTED[sw.unsupported], port: "This router's switch layout is edited in LuCI." };
+  const editor = !!sw.chip?.edit;
   return (
     <>
-      {sw.unsupported && !pending && (
+      {why?.banner && (
         <div class="mb-4">
           <Banner tone="warn" role="status">
-            {chipError
-              ? 'The switch chip could not be read, so its ports are shown read-only for now.'
-              : chipUnknown
-                ? 'netui could not tell which switch chip this router has, so its ports are shown read-only. If netui was just updated, reload this page.'
-                : UNSUPPORTED[sw.unsupported]}
+            {why.banner}
           </Banner>
         </div>
       )}
@@ -161,9 +175,17 @@ function GatewayPorts({
       ) : (
         <div class="space-y-4">
           <Card
-            title={sw.bridge || 'Ports'}
+            title={editor ? sw.chip!.name : sw.bridge || 'Ports'}
             actions={
-              <span class="text-muted">{sw.vlanFiltering ? `${sw.chip ? 'Switch chip' : 'VLAN filtering'} · ${sw.vlans.length} VLANs` : sw.chip ? 'Switch chip, one network' : 'Plain bridge, no VLANs'}</span>
+              <span class="text-muted">
+                {editor
+                  ? sw.vlanFiltering
+                    ? `Switch chip · ${sw.vlans.length} VLANs`
+                    : 'Switch chip, one network'
+                  : sw.vlanFiltering
+                    ? `VLAN filtering · ${sw.vlans.length} VLANs`
+                    : 'Plain bridge, no VLANs'}
+              </span>
             }
           >
             <PortPanel sw={sw} ports={sw.ports} selected={selected} onSelect={toggle} live />
@@ -175,7 +197,7 @@ function GatewayPorts({
         </div>
       )}
       {port && network && (
-        <GatewayPortForm key={port.name} port={port} sw={sw} network={network} mgmt={mgmt} onClose={() => setSelected(null)} />
+        <GatewayPortForm key={port.name} port={port} sw={sw} network={network} mgmt={mgmt} readOnly={why?.port} onClose={() => setSelected(null)} />
       )}
     </>
   );
@@ -237,7 +259,7 @@ export function PortsPage() {
       {!sw ? (
         loading
       ) : !mac ? (
-        <GatewayPorts sw={sw} network={network.data} pending={chipPending} chipError={chipError} chipUnknown={!!chip?.name && !chip.model} />
+        <GatewayPorts sw={editView(sw)} network={network.data} pending={chipPending} chipError={chipError} chipUnknown={!!chip?.name && !chip.model} />
       ) : device ? (
         <Suspense fallback={loading}>
           <ApPortsView key={device.mac} device={device} sw={sw} />

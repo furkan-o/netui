@@ -18,9 +18,10 @@
 // devices (eth0.1, eth0.2) each carry a group of them, so the ports are read
 // from board.json's switch and netui.traffic switch (links), and their
 // networks from the switch_vlan sections (model/switchChip.ts, loaded only
-// on such a router). Editable where that module knows the chip and the whole
-// layout: the switch then has `chip.edit`, which writes it, and no
-// `unsupported`. Otherwise read-only, and LuCI edits that layout.
+// on such a router). That switch is the LAN bridge's view, read-only, as it
+// always was. Where the module knows the chip and the whole layout, it also
+// has `chip.editor`: the chip's own VLANs and ports as the Ports and Networks
+// pages edit them (editView). Otherwise LuCI edits that layout.
 
 import type { BoardJson, DeviceStatusMap, UciConfig } from '../api/types';
 import { diffSection, list, sectionsOfType, str, type UciOp } from '../api/uci';
@@ -86,7 +87,7 @@ export interface SwitchPort {
    * front port is in (the WAN's eth0.2). Undefined there otherwise: no rate.
    */
   counters?: string;
-  /** Why this port alone cannot be changed here. */
+  /** Why this port alone cannot be changed here (it shares a VLAN with the internet port). */
   locked?: string;
 }
 
@@ -109,8 +110,28 @@ export interface Switch {
   /** Set when the layout is outside what this page edits; ports are then read-only. */
   unsupported?: Unsupported;
   /** An older switch chip: its CPU ports (one or two), which lead to the router itself. */
-  chip?: { name: string; cpus: { num: number; device: string }[]; edit?: ChipEdit };
+  chip?: {
+    name: string;
+    cpus: { num: number; device: string }[];
+    /**
+     * The chip as the Ports and Networks pages edit it, where netui can (see
+     * editView): `vlans` are the chip's VLANs there (each `section` a
+     * switch_vlan, no `members`), `ports` the front ports' part in them, and
+     * `vlanFiltering` says there is more than one. It has `edit` and no
+     * `editor` of its own.
+     */
+    editor?: Switch;
+    /** On an editor: how its changes are written. */
+    edit?: ChipEdit;
+  };
 }
+
+/**
+ * The switch to show and change on the Ports and Networks pages: the chip's
+ * own VLANs where netui edits an older switch chip, else the switch itself.
+ * Everything else (access points, the mesh, other pages) uses the switch.
+ */
+export const editView = (sw: Switch): Switch => sw.chip?.editor ?? sw;
 
 /** How to write an older switch chip's VLANs (model/switchChip.ts). */
 export interface ChipEdit {
@@ -335,8 +356,11 @@ export function currentPlan(sw: Switch): SwitchPlan {
  * port nobody touched is left exactly as it was.
  */
 export function switchOps(sw: Switch, plan: SwitchPlan, network: UciConfig): UciOp[] {
-  // Its front ports are no devices: never write their names into a bridge.
-  if (sw.chip) return sw.chip.edit?.ops(plan) ?? [];
+  if (sw.chip?.edit) return sw.chip.edit.ops(plan);
+  // An older switch chip seen as its LAN bridge: the front ports are no
+  // devices and never go into a bridge. The bridge's own VLANs (a network
+  // removed from a VLAN-filtering one made by hand) are written as usual.
+  if (sw.chip) plan = { ...plan, profiles: {} };
   const ops: UciOp[] = [];
   const order = sw.ports.map((p) => p.name);
   const isMember = (p: string) => inUse(plan.profiles[p]);

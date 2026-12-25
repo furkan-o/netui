@@ -12,10 +12,10 @@ import { ar8327 } from '../../test/ar8327';
 import { FakeRouter, stageOn } from '../../test/fakeRouter';
 import type { BoardJson, BoardSwitch, SwitchState, UciConfig, UciSection } from '../api/types';
 import type { UciOp } from '../api/uci';
-import { apView, gatewayVlans, hasVlans } from './apPorts';
+import { gatewayVlans, hasVlans } from './apPorts';
 import { wan2Ports } from './multiwanEdit';
 import { vlanLabel } from '../components/vlanStyle';
-import { currentPlan, normalizeSwitch, renumberable, switchOps, vlanOf, type PortProfile, type Switch } from './ports';
+import { currentPlan, editView, normalizeSwitch, renumberable, switchOps, vlanOf, type PortProfile, type Switch } from './ports';
 import { chipSwitch } from './switchChip';
 import { createNetworkOps, deleteNetworkOps, newNetworkDraft, renumberOps, validateNewNetwork, type NewNetworkDraft } from './vlans';
 
@@ -64,7 +64,10 @@ const wdr = RIGS['TL-WDR4300']!;
 /** The Ports and Networks pages can change its VLANs. */
 const canEdit = (sw: Switch) => !sw.unsupported;
 
-const read = (r: Rig, fw = firewall()): Switch => chipSwitch(normalizeSwitch(r.network, fw, undefined, r.board), r.network, fw, r.board, r.live);
+/** The switch as every page but Ports and Networks has it: the LAN bridge's view. */
+const shown = (r: Rig, fw = firewall()): Switch => chipSwitch(normalizeSwitch(r.network, fw, undefined, r.board), r.network, fw, r.board, r.live);
+/** As the Ports and Networks pages edit it: the chip's own VLANs, where netui can. */
+const read = (r: Rig, fw = firewall()): Switch => editView(shown(r, fw));
 
 /** The configs after `ops`, as rpcd would stage them. */
 const stage = (r: Rig, fw: UciConfig, dhcp: UciConfig, ops: UciOp[]) => stageOn(new FakeRouter({ network: r.network, firewall: fw, dhcp }), ops);
@@ -95,6 +98,9 @@ describe.each(Object.entries(RIGS))('editing the VLANs of a switch chip: %s', (_
     const sw = read(make());
     expect(canEdit(sw)).toBe(true);
     expect(sw.unsupported).toBeUndefined();
+    // Everything else still sees a switch chip, read-only, as before.
+    expect(shown(make())).toMatchObject({ unsupported: 'swconfig', vlanFiltering: false, bridge: 'br-lan' });
+    expect(shown(make()).chip!.edit).toBeUndefined();
     expect(sw.vlans.map((v) => [v.vid, v.networks])).toEqual([[1, ['lan']]]);
     expect(sw.vlanFiltering).toBe(false);
     expect(sw.ports.map((p) => [p.name, p.role, p.profile.native])).toEqual([
@@ -259,8 +265,11 @@ describe('a switch chip netui does not edit', () => {
     expect(canEdit(sw)).toBe(false);
     expect(sw.unsupported).toBeDefined();
     expect(sw.ports.map((p) => p.name)).toEqual(['lan1', 'lan2', 'lan3', 'lan4', 'wan']);
-    // No page can write to it, whatever it asks for.
-    expect(switchOps(sw, { vlans: [], profiles: { lan1: { tagged: [] } } }, r.network)).toEqual([]);
+    // No page can change its ports, whatever it asks for.
+    const plan = currentPlan(sw);
+    plan.profiles.lan1 = { tagged: [] };
+    plan.profiles.lan2 = { native: 1, tagged: [] };
+    expect(switchOps(sw, plan, r.network)).toEqual([]);
     return sw;
   };
   const byVid = (r: Rig, vid: string) => vlanSection(r.network, vid)!;
@@ -304,6 +313,14 @@ describe('a switch chip netui does not edit', () => {
     const sw = read(r);
     expect(canEdit(sw)).toBe(false);
     expect(sw.ports.find((p) => p.name === 'wan')).toMatchObject({ role: 'wan', wanLabel: 'WAN' });
+  });
+
+  it('reads a LAN bridge that holds its VLAN device under a declared name', () => {
+    const r = wr();
+    r.live = { ...r.live, model: 'Atheros AR8216' };
+    r.network.d = section('device', 'd', 40, { name: 'vlan1', type: '8021q', ifname: 'eth1', vid: '1' });
+    r.network.cfg030f15!.ports = ['vlan1'];
+    expect(read(r).ports.find((p) => p.name === 'lan1')).toMatchObject({ role: 'lan', profile: { native: 1, tagged: [] } });
   });
 
   it('before the chip or the firewall has been read', () => {
@@ -542,7 +559,8 @@ describe('layouts made in LuCI', () => {
 describe('the rest of netui on a switch chip', () => {
   it('access points get the LAN only, as before', () => {
     const { rig } = withNetwork(wr());
-    const gw = gatewayVlans(read(rig));
+    // What access point code and sync are given: the LAN bridge.
+    const gw = gatewayVlans(shown(rig));
     expect(gw).toEqual({ lan: 1, vlans: [{ vid: 1, networks: ['lan'] }] });
     expect(hasVlans(gw)).toBe(false);
     // The same answer sync gets from the config alone.
@@ -555,16 +573,11 @@ describe('the rest of netui on a switch chip', () => {
     Object.assign(vlanSection(r.network, '1')!, { vid: '5' });
     r.network.cfg030f15!.ports = ['eth1.5'];
     const { rig } = withNetwork(r, { vid: '1' });
-    const sw = read(rig);
-    expect(sw.vlans.map((v) => [v.vid, v.networks])).toEqual([[1, ['iot']], [5, ['lan']]]);
-    expect(gatewayVlans(sw)).toEqual({ lan: 1, vlans: [{ vid: 1, networks: ['lan'] }] });
+    expect(read(rig).vlans.map((v) => [v.vid, v.networks])).toEqual([[1, ['iot']], [5, ['lan']]]);
+    expect(vlanLabel(read(rig), 1)).toBe('IoT (1)');
     // An access point's LAN ports are on its VLAN 1: the LAN, not the chip's VLAN 1.
-    expect(vlanLabel(apView(sw), 1)).toBe('LAN');
-    expect(vlanLabel(sw, 1)).toBe('IoT (1)');
-    expect(apView(apView(sw))).toEqual(apView(sw));
-    // A router without such a chip is its own view.
-    const plain = normalizeSwitch(rig.network, undefined, undefined, undefined);
-    expect(apView(plain)).toBe(plain);
+    expect(gatewayVlans(shown(rig))).toEqual({ lan: 1, vlans: [{ vid: 1, networks: ['lan'] }] });
+    expect(vlanLabel(shown(rig), 1)).toBe('LAN');
   });
 
   it('a mesh is not told to carry a VLAN its bridge does not have', () => {
@@ -577,6 +590,29 @@ describe('the rest of netui on a switch chip', () => {
   });
 
   it('offers no front port as a second internet port: they are no devices', () => {
-    expect(wan2Ports(read(wr()))).toEqual([]);
+    expect(wan2Ports(shown(wr()))).toEqual([]);
+    // And whatever is asked of the bridge's view, no front port is written into a bridge.
+    const sw = shown(wr());
+    const plan = currentPlan(sw);
+    plan.profiles.lan1 = { native: 1, tagged: [] };
+    expect(switchOps(sw, plan, wr().network)).toEqual([]);
+  });
+
+  it('a chip netui does not edit still has its LAN bridge kept in order', () => {
+    // Made by hand: the CPU port tagged into a VLAN-filtering br-lan, as on main.
+    const r = wdr();
+    r.network.cfg030f15!.ports = ['eth0'];
+    r.network.lan!.device = 'br-lan.1';
+    r.network.bv1 = section('bridge-vlan', 'bv1', 40, { device: 'br-lan', vlan: '1', ports: ['eth0:t'] });
+    r.network.bv10 = section('bridge-vlan', 'bv10', 41, { device: 'br-lan', vlan: '10', ports: ['eth0:t'] });
+    r.network.iot = section('interface', 'iot', 42, { device: 'br-lan.10', proto: 'static', ipaddr: '192.168.10.1', netmask: '255.255.255.0' });
+    const sw = read(r);
+    expect(sw.unsupported).toBe('swconfig');
+    const wireless = { netui_mesh: section('wifi-iface', 'netui_mesh', 1, { mode: 'mesh', network: 'lan', network_vlan: ['10:t'] }) } as UciConfig;
+    const ops = deleteNetworkOps('iot', { sw, network: r.network, dhcp: {}, firewall: firewall(), wireless });
+    // Its bridge VLAN goes with the network, the mesh stops carrying it, and no front port is named.
+    expect(ops).toContainEqual({ op: 'delete', config: 'network', section: 'bv10' });
+    expect(ops).toContainEqual({ op: 'unset', config: 'wireless', section: 'netui_mesh', options: ['network_vlan'] });
+    expect(JSON.stringify(ops)).not.toMatch(/lan[1-4]/);
   });
 });

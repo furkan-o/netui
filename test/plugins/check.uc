@@ -147,11 +147,9 @@ esac
 		const next = call('netui.traffic', 'switch');
 		check(first.r?.name == 'switch0' && length(first.r?.ports ?? []) == 6 && first.r?.model == null && next.r?.model == null,
 			'netui.traffic switch without a chip name: ports read, the name not asked for again at once', sprintf('%J %J', first.r?.model, next.r?.model));
-		let asked = 0;
-		for (let i = 1; i <= 80 && !asked; i++)
-			if (call('netui.traffic', 'switch').r?.model)
-				asked = i;
-		check(asked > 30, 'and asked for again after a while', `after ${asked} more calls`);
+		// CHIP_RETRY_S in the plugin.
+		system('sleep 16');
+		check(call('netui.traffic', 'switch').r?.model == 'Atheros AR8327', 'and asked for again after a while');
 	}
 	const sw = call('netui.traffic', 'switch');
 	const board = json(readfile('/etc/board.json') ?? '{}');

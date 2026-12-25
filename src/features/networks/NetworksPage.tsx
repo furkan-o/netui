@@ -6,7 +6,7 @@ import type { UciOp } from "../../api/uci";
 import { useApply } from "../../api/useApply";
 import { useUci } from "../../api/queries";
 import { useNetworks, useSwitch } from "../../model/hooks";
-import { inUse, renumberable, takenVids, validateVid, vlanOf, type Switch } from "../../model/ports";
+import { editView, inUse, renumberable, takenVids, validateVid, vlanOf, type Switch } from "../../model/ports";
 import { isHostName } from "../../lib/ip";
 import {
   createNetworkOps,
@@ -1040,7 +1040,9 @@ function CreateNetworkForm({
 export function NetworksPage() {
   const { networks, subnets, network, dhcp, firewall, ifaces, error } =
     useNetworks();
-  const { sw, chipPending } = useSwitch();
+  const { sw: shown, chipPending } = useSwitch();
+  // An older switch chip netui edits: its own VLANs.
+  const sw = shown && editView(shown);
   const wireless = useUci("wireless");
   const [selected, setSelected] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
