@@ -12,10 +12,11 @@ import { Card, Empty, Pill } from '../../components/ui';
 // Map's own paths (model/exposure.ts). A row focuses the map on it.
 
 /** Where an opening is closed: the port forwards, the device's own requests (UPnP), or the rule that opens it. */
-function closeAt(p: Path): { label: string; tab?: 'forwards' | 'rules'; href?: string } {
-  if (p.forwards.some((f) => f.upnp)) return { label: 'Opened by the device itself: see UPnP', href: '/settings/internet' };
-  if (p.forwards.length) return { label: 'Close it under Port Forwarding', tab: 'forwards' };
-  return { label: 'Change it under Traffic Rules', tab: 'rules' };
+function closeAt(p: Path): { label: string; tab?: 'forwards' | 'rules'; href?: string }[] {
+  const out: { label: string; tab?: 'forwards' | 'rules'; href?: string }[] = [];
+  if (p.forwards.some((f) => !f.upnp)) out.push({ label: 'Close a port forward under Port Forwarding', tab: 'forwards' });
+  if (p.forwards.some((f) => f.upnp)) out.push({ label: 'Opened by the device itself: see UPnP', href: '/settings/internet' });
+  return out.length ? out : [{ label: 'Change it under Traffic Rules', tab: 'rules' }];
 }
 
 export function ExposureCard({
@@ -66,19 +67,21 @@ export function ExposureCard({
                   <Pill tone={i.path.level === 'all' ? 'bad' : 'warn'}>{i.path.label}</Pill>
                 </span>
               </button>
-              {i.place.kind !== 'router' &&
-                (() => {
-                  const c = closeAt(i.path);
-                  return c.href ? (
-                    <Link href={c.href} class="px-5 text-xs text-accent hover:underline">
-                      {c.label}
-                    </Link>
-                  ) : (
-                    <button type="button" class="px-5 text-xs text-accent hover:underline" onClick={() => onTab(c.tab!)}>
-                      {c.label}
-                    </button>
-                  );
-                })()}
+              {i.place.kind !== 'router' && (
+                <span class="flex flex-wrap gap-x-4 px-5">
+                  {closeAt(i.path).map((c) =>
+                    c.href ? (
+                      <Link key={c.label} href={c.href} class="text-xs text-accent hover:underline">
+                        {c.label}
+                      </Link>
+                    ) : (
+                      <button key={c.label} type="button" class="text-xs text-accent hover:underline" onClick={() => onTab(c.tab!)}>
+                        {c.label}
+                      </button>
+                    ),
+                  )}
+                </span>
+              )}
             </li>
           ))}
         </ul>
