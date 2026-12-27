@@ -77,7 +77,7 @@ define Package/netui/install
 	$(INSTALL_DATA) ./files/lib/upgrade/keep.d/netui $(1)/lib/upgrade/keep.d/
 	$(INSTALL_DATA) ./files/lib/upgrade/netui.sh $(1)/lib/upgrade/
 	$(INSTALL_DIR) $(1)/etc/hotplug.d/net
-	$(INSTALL_BIN) ./files/etc/hotplug.d/net/30-netui-usbwan $(1)/etc/hotplug.d/net/
+	$(INSTALL_BIN) ./files/etc/hotplug.d/net/30-netui-usbwan ./files/etc/hotplug.d/net/31-netui-approval $(1)/etc/hotplug.d/net/
 	$(INSTALL_DIR) $(1)/etc/hotplug.d/iface
 	$(INSTALL_BIN) ./files/etc/hotplug.d/iface/30-netui-standby $(1)/etc/hotplug.d/iface/
 endef
@@ -119,6 +119,7 @@ rmdir "$${IPKG_INSTROOT}/www/netui/assets" "$${IPKG_INSTROOT}/www/netui" "$${IPK
 # firewall then skips its include).
 [ -n "$${IPKG_INSTROOT}" ] || nft delete table bridge netui 2>/dev/null
 [ -n "$${IPKG_INSTROOT}" ] || nft delete table inet netui 2>/dev/null
+[ -n "$${IPKG_INSTROOT}" ] || nft delete table netdev netui 2>/dev/null
 [ -n "$${IPKG_INSTROOT}" ] || /etc/init.d/rpcd restart
 exit 0
 endef

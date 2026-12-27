@@ -80,7 +80,9 @@ const ADDONS = {
 	// needs it, and the flag lets it manage a config netui did not write.
 	discovery: { packages: ['avahi-nodbus-daemon'], check: ['avahi-nodbus-daemon', 'avahi-dbus-daemon'],
 		after: 'mkdir -p /etc/netui; touch /etc/netui/discovery-owned; sh /usr/share/netui/limits.sh',
-		removed: 'rm -f /etc/netui/discovery-owned; c=/etc/avahi/avahi-daemon.conf; [ -f $c.netui-orig ] && mv $c.netui-orig $c' },
+		// apk and opkg keep a config file that changed: netui's own copy goes,
+		// one it set aside comes back.
+		removed: 'rm -f /etc/netui/discovery-owned; c=/etc/avahi/avahi-daemon.conf; if [ -f $c.netui-orig ]; then mv $c.netui-orig $c; elif head -n 1 $c 2>/dev/null | grep -q "^# netui: discovery relay"; then rm -f $c; rmdir /etc/avahi/services /etc/avahi 2>/dev/null; fi; true' },
 	dnsfull: { packages: ['dnsmasq-full'], swap: ['dnsmasq', 'dnsmasq-dhcpv6'], after: 'rm -f /etc/config/dhcp.apk-new /etc/config/dhcp-opkg; /etc/init.d/dnsmasq restart', keep: true },
 };
 

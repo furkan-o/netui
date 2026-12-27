@@ -435,8 +435,9 @@ approved, so nothing stops working. After that, a new device gets an address
 and nothing else, no internet, no other networks and no other devices the
 router connects itself, until you press **Approve**, here, in its panel under
 **Client Devices**, or from the banner on the Dashboard. **Block** keeps it out
-for good. Devices on the same access point can still reach each other (the
-access point connects them itself), and a phone that picks a new private
+for good. A waiting device can still reach devices on the same WiFi band of
+this router or on the same access point (the radio and the access point
+connect those directly), and a phone that picks a new private
 address for your WiFi after forgetting it counts as new.
 
 **Access Map** (the last tab) shows who can reach what. Pick a network or a

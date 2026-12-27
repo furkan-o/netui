@@ -1,0 +1,12 @@
+#!/bin/sh
+# netui: new devices waiting for approval are kept off the same network by
+# netdev hooks on this router's ports and WiFi interfaces, made by
+# /usr/share/netui/limits.sh when the firewall loads. A WiFi interface that
+# comes up afterwards (WiFi restarts after the firewall on an apply, a radio
+# switched on later) needs its hook too: run the script again, once the
+# interface has joined its bridge.
+[ "$ACTION" = add ] || exit 0
+[ -e "/sys/class/net/$INTERFACE/phy80211" ] || exit 0
+[ "$(uci -q get firewall.netui_approval)" = netui_approval ] || exit 0
+[ -f /usr/share/netui/limits.sh ] || exit 0
+( sleep 3; sh /usr/share/netui/limits.sh ) </dev/null >/dev/null 2>&1 &

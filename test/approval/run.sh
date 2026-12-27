@@ -124,7 +124,7 @@ for h in ok1 w1 t1 ap1 i1 i2 gok gw; do ip netns exec $h $L 80 > /dev/null & don
 sleep 1
 
 sh /tmp/limits.sh >/tmp/limits.out 2>&1
-nft list table bridge netui >/dev/null 2>&1 || { echo "FAIL: no bridge table"; cat /tmp/limits.out; exit 1; }
+nft list table netdev netui >/dev/null 2>&1 || { echo "FAIL: no netdev table"; cat /tmp/limits.out; exit 1; }
 
 fail=0
 probe() { # from ip port want
@@ -161,10 +161,10 @@ probe gw 192.168.20.1 22 refused-or-blocked
 probe gw 192.168.20.10 80 refused-or-blocked
 probe gok 192.168.20.11 80 refused-or-blocked
 probe gw 192.168.10.10 80 refused-or-blocked
-nft list table bridge netui | grep -E "drop" | sed 's/^/     /'
+nft list table netdev netui | grep -E "drop|hook" | sed 's/^/     /'
 # nft must keep the rules as written: a MAC match read inside the VLAN header
 # prints as "vlan pcp", "@ll,..." and the like.
-if nft list table bridge netui | grep -qE '@ll|vlan pcp|vlan dei'; then echo "FAIL: nft compiled a rule into something else"; fail=1; fi
+if nft list table netdev netui | grep -qE '@ll|vlan pcp|vlan dei'; then echo "FAIL: nft compiled a rule into something else"; fail=1; fi
 # The trunk rule also lets a waiting device reach the router itself: the
 # frames to its MAC pass, so DNS above worked through the trunk.
 exit $fail

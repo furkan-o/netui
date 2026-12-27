@@ -55,8 +55,9 @@ export function ApprovalTab({ fw, subnets, clients }: { fw: UciConfig; subnets: 
           })}
         </div>
         <p class="mt-2 text-xs text-muted">
-          Devices connected to an access point can still reach other devices on the same access point: it connects them
-          itself. A phone that picks a new private address for your WiFi (after forgetting it) counts as new.
+          A waiting device can still reach devices on the same WiFi band of this router, or on the same access point: the
+          radio and the access point connect those directly, without the router. A phone that picks a new private address
+          for your WiFi (after forgetting it) counts as new.
         </p>
       </Card>
 
