@@ -1952,8 +1952,10 @@ export function isolationChecks(
       });
       if (!checks.at(-1)!.fix) checks.at(-1)!.detail += ` ${noFixText(router, name, 'the router')}`;
     } else {
-      // Addresses and names (DHCP, DNS) and the clock are what a network needs from its router; anything else is a door.
-      const basic = router.level === 'none' || (router.openings.length > 0 && router.openings.every((o) => o.ports && ranges(o.ports).every(([a, b]) => [53, 67, 68, 123, 546, 547].includes(a) && [53, 67, 68, 123, 546, 547].includes(b))));
+      // Addresses and names (DHCP, DNS) and the clock are what a network needs from its router, and multicast DNS
+      // is what the discovery relay for shares listens to (Sharing); anything else is a door.
+      const BASIC = [53, 67, 68, 123, 546, 547, 5353];
+      const basic = router.level === 'none' || (router.openings.length > 0 && router.openings.every((o) => o.ports && ranges(o.ports).every(([a, b]) => BASIC.includes(a) && BASIC.includes(b))));
       checks.push(
         basic
           ? {

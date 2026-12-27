@@ -1056,15 +1056,23 @@ export function NetworksPage() {
       subtitle="Local networks, their gateway address and DHCP"
       actions={
         canCreate ? (
-          <Button
-            variant="primary"
-            onClick={() => {
-              setSelected(null);
-              setCreating(true);
-            }}
-          >
-            <IconPlus size={14} /> Add Network
-          </Button>
+          <span class="flex flex-wrap gap-2">
+            <Link
+              href="/settings/networks/plan"
+              class="inline-flex h-8 items-center gap-1.5 rounded-md border border-line bg-surface px-3 font-medium hover:bg-hover"
+            >
+              Split Up My Network
+            </Link>
+            <Button
+              variant="primary"
+              onClick={() => {
+                setSelected(null);
+                setCreating(true);
+              }}
+            >
+              <IconPlus size={14} /> Add Network
+            </Button>
+          </span>
         ) : (
           sw &&
           !chipPending && (

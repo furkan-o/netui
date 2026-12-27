@@ -24,6 +24,7 @@ import { DevicesPage } from '../features/devices/DevicesPage';
 import { SettingsLayout } from './SettingsLayout';
 
 // Rarely opened screens load on demand (not counted in the initial bundle budget).
+const HomePlanPage = lazy(() => import('../features/homeplan/HomePlanPage').then((m) => ({ default: m.HomePlanPage })));
 const PortsPage = lazy(() => import('../features/networks/PortsPage').then((m) => ({ default: m.PortsPage })));
 const TopologyPage = lazy(() => import('../features/topology/TopologyPage').then((m) => ({ default: m.TopologyPage })));
 const DiagnosticsPage = lazy(() => import('../features/diagnostics/DiagnosticsPage').then((m) => ({ default: m.DiagnosticsPage })));
@@ -176,6 +177,7 @@ function SignedIn({
                 <Switch>
                   <Route path="/settings/wifi" component={WifiPage} />
                   <Route path="/settings/networks" component={NetworksPage} />
+                  <Route path="/settings/networks/plan" component={HomePlanPage} />
                   <Route path="/settings/ports" component={PortsPage} />
                   <Route path="/settings/ports/:mac" component={PortsPage} />
                   <Route path="/settings/internet" component={InternetPage} />

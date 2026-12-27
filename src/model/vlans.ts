@@ -87,51 +87,69 @@ export function createNetworkOps(
   d: NewNetworkDraft,
   ctx: { sw: Switch; network: UciConfig; firewall: UciConfig; wireless?: UciConfig },
 ): UciOp[] {
+  return createNetworksOps([d], ctx);
+}
+
+/**
+ * Several new networks in one change (the switch plan is one edit: made one
+ * at a time, each would undo the others' VLANs). `internet: false` leaves an
+ * isolated network without its way out (cameras, say).
+ */
+export function createNetworksOps(
+  drafts: (NewNetworkDraft & { internet?: boolean })[],
+  ctx: { sw: Switch; network: UciConfig; firewall: UciConfig; wireless?: UciConfig; natives?: Record<string, number> },
+): UciOp[] {
   const { sw, network, firewall } = ctx;
   // Nothing at all rather than a network without its VLAN (validateNewNetwork says why).
-  if (!canAddVlan(sw)) return [];
-  const vid = Number(d.vid);
+  if (!drafts.length || !canAddVlan(sw)) return [];
   const plan = currentPlan(sw);
-  plan.vlans.push({ vid, networks: [] });
-  if (d.allPorts) {
-    for (const pr of Object.values(plan.profiles)) {
-      if (inUse(pr)) pr.tagged = [...pr.tagged, vid].sort((a, b) => a - b);
+  for (const d of drafts) {
+    const vid = Number(d.vid);
+    plan.vlans.push({ vid, networks: [] });
+    if (d.allPorts) {
+      for (const pr of Object.values(plan.profiles)) {
+        if (inUse(pr)) pr.tagged = [...pr.tagged, vid].sort((a, b) => a - b);
+      }
     }
   }
-  const own = networkDevice(sw, d.name, vid);
-  const ops: UciOp[] = [
-    ...switchOps(sw, plan, network),
-    ...own.ops,
-    {
+  // Ports that move to one of the new networks (a device alone on it).
+  for (const [port, vid] of Object.entries(ctx.natives ?? {})) {
+    const pr = plan.profiles[port];
+    if (!pr) continue;
+    pr.native = vid;
+    pr.tagged = pr.tagged.filter((t) => t !== vid);
+  }
+  const ops: UciOp[] = [...switchOps(sw, plan, network)];
+  const lan = lanZone(firewall);
+  const trusted: string[] = [];
+  for (const d of drafts) {
+    const vid = Number(d.vid);
+    const own = networkDevice(sw, d.name, vid);
+    ops.push(...own.ops, {
       op: 'add',
       config: 'network',
       type: 'interface',
       name: d.name,
       values: { proto: 'static', device: own.device, ipaddr: [`${d.address}/${d.prefix}`] },
-    },
-  ];
-
-  if (d.dhcpEnabled) {
-    const net = networkAddress(d.address, d.prefix)!;
-    const start = hostOffset(d.rangeStart, net, d.prefix)!;
-    const end = hostOffset(d.rangeEnd, net, d.prefix)!;
-    ops.push({
-      op: 'add',
-      config: 'dhcp',
-      type: 'dhcp',
-      name: d.name,
-      values: { interface: d.name, start: String(start), limit: String(end - start + 1), leasetime: d.leasetime },
     });
+    if (d.dhcpEnabled) {
+      const net = networkAddress(d.address, d.prefix)!;
+      const start = hostOffset(d.rangeStart, net, d.prefix)!;
+      const end = hostOffset(d.rangeEnd, net, d.prefix)!;
+      ops.push({
+        op: 'add',
+        config: 'dhcp',
+        type: 'dhcp',
+        name: d.name,
+        values: { interface: d.name, start: String(start), limit: String(end - start + 1), leasetime: d.leasetime },
+      });
+    }
+    if (d.isolation === 'trusted' && lan) trusted.push(d.name);
+    else ops.push(...isolatedZoneOps(d.name, d.internet === false ? undefined : wanZoneName(firewall, network)));
   }
-
-  const lan = lanZone(firewall);
-  if (d.isolation === 'trusted' && lan) {
-    ops.push(...diffSection('firewall', lan['.name'], lan, { network: [...list(lan.network), d.name] }));
-  } else {
-    ops.push(...isolatedZoneOps(d.name, wanZoneName(firewall, network)));
-  }
-  // Access points on the mesh get the new network through it.
-  ops.push(...meshOps(sw, ctx.wireless, (gw) => withVlan(gw, vid, [d.name])));
+  if (trusted.length && lan) ops.push(...diffSection('firewall', lan['.name'], lan, { network: [...list(lan.network), ...trusted] }));
+  // Access points on the mesh get the new networks through it.
+  ops.push(...meshOps(sw, ctx.wireless, (gw) => drafts.reduce((g, d) => withVlan(g, Number(d.vid), [d.name]), gw)));
   return ops;
 }
 
@@ -139,11 +157,11 @@ export function createNetworkOps(
  * A zone for one network: no access to the router except DHCP and DNS, no
  * forwarding to other networks, forwarding to the internet.
  */
-function isolatedZoneOps(name: string, wanZone: string): UciOp[] {
+function isolatedZoneOps(name: string, wanZone: string | undefined): UciOp[] {
   const add = (type: string, values: Record<string, UciValue>): UciOp => ({ op: 'add', config: 'firewall', type, values });
   return [
     add('zone', { name, network: [name], input: 'REJECT', output: 'ACCEPT', forward: 'REJECT' }),
-    add('forwarding', { src: name, dest: wanZone }),
+    ...(wanZone ? [add('forwarding', { src: name, dest: wanZone })] : []),
     add('rule', { name: `Allow-${name}-DHCP`, src: name, proto: 'udp', dest_port: '67-68', target: 'ACCEPT', family: 'ipv4' }),
     add('rule', { name: `Allow-${name}-DNS`, src: name, proto: ['tcp', 'udp'], dest_port: '53', target: 'ACCEPT' }),
   ];

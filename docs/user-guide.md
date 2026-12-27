@@ -394,6 +394,22 @@ your WiFi keeps it as long as it does not forget the network.
 
 **Settings → Firewall & Security.**
 
+**Split Up My Network** (on the **Networks** page, and suggested on the
+Dashboard when gadgets share a network with your computers) does the whole job
+in four steps. Pick groups: *Smart Home* (TVs, speakers, plugs: online, and
+your own devices can use them, but they cannot look around your network),
+*Cameras* (inside the house only: you can watch them, they cannot reach the
+internet), *Guests* (internet only, not even each other) and *Work* (internet
+only, kept apart both ways). netui then suggests where each device goes from
+its name and maker; change any it got wrong. Give the WiFi a name (each group
+gets "<name> Guests" and so on) and check the passwords; netui can also move a
+wired device alone on a port with its port, make new devices wait for
+approval and count blocked attempts. One review later the networks, their
+WiFi, firewall and shares are in place. Last, move the devices: a QR code
+signs a phone in to its group's WiFi, a wired device needs its cable plugged
+in again, and the Access Map already checks each network against what it is
+for.
+
 **Sharing** lets one network (or one device) use something on another
 without opening everything: *Guests can cast and stream to Living room TV*,
 *IoT can print and scan on Office printer*. Pick who, what they can do

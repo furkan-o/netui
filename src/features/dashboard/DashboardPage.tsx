@@ -37,6 +37,7 @@ import type { ComponentChildren, JSX } from 'preact';
 import { SetupBanner } from './SetupBanner';
 
 // The health check's rules are a lazy chunk; the banner appears once they load.
+const SplitSuggestion = lazy(() => import('./SplitSuggestion').then((m) => ({ default: m.SplitSuggestion })));
 const ApprovalBanner = lazy(() => import('./ApprovalBanner').then((m) => ({ default: m.ApprovalBanner })));
 const HealthBanner = lazy(() => import('./HealthBanner').then((m) => ({ default: m.HealthBanner })));
 
@@ -792,6 +793,9 @@ export function DashboardPage() {
         </Suspense>
         <Suspense fallback={null}>
           <ApprovalBanner />
+        </Suspense>
+        <Suspense fallback={null}>
+          <SplitSuggestion />
         </Suspense>
         <Hero />
         <HealthStrip />

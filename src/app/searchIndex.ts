@@ -36,6 +36,7 @@ const ENTRIES: Entry[] = [
   // Firewall & Security
   ['Access Map', '/settings/security', 'Firewall & Security', 'Access Map', undefined, 'who can reach what dmz isolated exposed open ports reachable server visualize'],
   ['Network Checks', '/settings/security', 'Firewall & Security', 'Access Map', 'Checks', 'is my dmz right isolated servers guests cameras smart home purpose'],
+  ['Split Up My Network', '/settings/networks/plan', 'Networks', undefined, undefined, 'segment vlan guest smart home iot cameras work separate isolate networks wizard'],
   ['Sharing Between Networks', '/settings/security', 'Firewall & Security', 'Sharing', undefined, 'share cast stream print scan files tv printer speaker guests iot across networks vlan discovery mdns relay'],
   ['Can This Reach That?', '/settings/security', 'Firewall & Security', 'Sharing', 'Can this reach that?', 'why cannot reach blocked connect between networks'],
   ['New Devices Wait for Approval', '/settings/security', 'Firewall & Security', 'New Devices', undefined, 'approve new device quarantine unknown device intruder join network allow'],

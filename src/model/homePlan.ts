@@ -1,0 +1,303 @@
+// "Split up my network": the groups most homes want (guests, smart home,
+// cameras, work), which known device goes where, and one change that makes
+// it so. Everything here is built from what the rest of netui already does:
+// networks and VLANs (vlans.ts), WiFi (wifi.ts), shares and the discovery
+// relay (sharing.ts), new devices waiting for approval (approval.ts) and
+// blocked attempts (blocked.ts). Devices still have to move themselves: a
+// WiFi device joins its group's WiFi (QR code), a wired one alone on a port
+// gets that port moved and needs its cable plugged in again (a wired device
+// never asks for a new address by itself).
+
+import type { UciConfig, UciValue } from '../api/types';
+import type { UciOp } from '../api/uci';
+import type { Purpose } from './access';
+import { approvalNetworkOps } from './approval';
+import { watchOps } from './blocked';
+import { clientKind, displayName, type Client } from './clients';
+import type { Subnet } from './network';
+import { networkLabel } from './network';
+import { zoneOfNetwork } from './policy';
+import { canAddVlan, takenVids, type Switch } from './ports';
+import { discoveryFor, discoveryOps, sharesOf, type Share } from './sharing';
+import { createNetworksOps, type NewNetworkDraft } from './vlans';
+import { newWlanDraft, wlanOps } from './wifi';
+
+export type GroupKey = 'guests' | 'smart' | 'cameras' | 'work';
+export type Assign = 'family' | GroupKey;
+
+export interface GroupInfo {
+  key: GroupKey;
+  /** Network (and firewall zone) name. */
+  name: string;
+  label: string;
+  description: string;
+  /** The Access Map's check for it. */
+  purpose: Purpose;
+  internet: boolean;
+  /** The main network reaches everything on it (control the TV, watch the camera). */
+  familyReaches: boolean;
+  /** WiFi devices on it cannot reach each other. */
+  isolateClients: boolean;
+}
+
+export const GROUPS: Record<GroupKey, GroupInfo> = {
+  guests: {
+    key: 'guests',
+    name: 'guest',
+    label: 'Guests',
+    description: 'Visitors get the internet and nothing else: not your devices, and not each other.',
+    purpose: 'guests',
+    internet: true,
+    familyReaches: false,
+    isolateClients: true,
+  },
+  smart: {
+    key: 'smart',
+    name: 'smarthome',
+    label: 'Smart Home',
+    description: 'TVs, speakers, plugs and other gadgets. They get the internet and your own devices can use them, but they cannot look around your network.',
+    purpose: 'smart',
+    internet: true,
+    familyReaches: true,
+    isolateClients: false,
+  },
+  cameras: {
+    key: 'cameras',
+    name: 'cameras',
+    label: 'Cameras',
+    description: 'Cameras and doorbells stay inside the house: you can watch them, they cannot reach the internet or your other devices.',
+    purpose: 'local',
+    internet: false,
+    familyReaches: true,
+    isolateClients: false,
+  },
+  work: {
+    key: 'work',
+    name: 'work',
+    label: 'Work',
+    description: 'A work computer gets the internet, kept apart from everything at home in both directions.',
+    purpose: 'work',
+    internet: true,
+    familyReaches: false,
+    isolateClients: false,
+  },
+};
+
+export const GROUP_ORDER: GroupKey[] = ['smart', 'cameras', 'guests', 'work'];
+
+/** Where a device probably belongs, from its name and maker; undefined for routers and switches. */
+export function suggestGroup(c: Client): Assign | undefined {
+  switch (clientKind(c)) {
+    case 'tv':
+    case 'speaker':
+    case 'iot':
+      return 'smart';
+    case 'camera':
+      return 'cameras';
+    case 'network':
+      return undefined;
+    default:
+      return 'family';
+  }
+}
+
+/** A group's network that is already there: same name, or marked for that purpose on the Access Map. */
+export function existingGroup(key: GroupKey, network: UciConfig, purposes: Record<string, Purpose>): string | undefined {
+  const g = GROUPS[key];
+  if (network[g.name]?.['.type'] === 'interface') return g.name;
+  return Object.entries(purposes).find(([n, p]) => p === g.purpose && network[n]?.['.type'] === 'interface')?.[0];
+}
+
+const ALPHABET = 'abcdefghjkmnpqrstuvwxyz23456789';
+
+/** A WiFi password that is easy to type: three groups of four. */
+export function newPassword(rand: (n: number) => number = (n) => crypto.getRandomValues(new Uint32Array(1))[0]! % n): string {
+  return Array.from({ length: 3 }, () => Array.from({ length: 4 }, () => ALPHABET[rand(ALPHABET.length)]).join('')).join('-');
+}
+
+export interface HomePlanInput {
+  /** Groups to create (not those already there). */
+  create: GroupKey[];
+  /** Already there: group -> network. */
+  existing: Partial<Record<GroupKey, string>>;
+  /** Device MAC -> where it should be. Unlisted devices stay. */
+  assign: Record<string, Assign>;
+  /** "Home": WiFi names become "Home Guests" and so on. */
+  ssidBase: string;
+  keys: Partial<Record<GroupKey, string>>;
+  /** New devices on the main network wait for approval. */
+  approval: boolean;
+  /** Count what the firewall refuses. */
+  counting: boolean;
+  /** The discovery relay is installed. */
+  relay: boolean;
+  /** Move the ports of wired devices alone on one. */
+  movePorts: boolean;
+  sw: Switch;
+  network: UciConfig;
+  firewall: UciConfig;
+  wireless?: UciConfig;
+  dhcp?: UciConfig;
+  subnets: Subnet[];
+  clients: Client[];
+  /** The gateway's radios (wifi-device sections). */
+  radios: string[];
+  /** Adopted access points' MACs. */
+  aps: string[];
+}
+
+export interface PlannedNetwork {
+  key: GroupKey;
+  network: string;
+  vid?: number;
+  address?: string;
+  ssid?: string;
+  key_?: string;
+  created: boolean;
+}
+
+export interface Move {
+  key: GroupKey | 'family';
+  network: string;
+  /** WiFi devices: join the group's WiFi. */
+  wifi: Client[];
+  /** Wired devices whose port moves (plug the cable in again). */
+  ports: { client: Client; port: string }[];
+  /** Wired devices that cannot be moved from here (behind another switch or an access point). */
+  manual: Client[];
+}
+
+export type HomePlan =
+  | { ok: true; ops: UciOp[]; networks: PlannedNetwork[]; moves: Move[]; purposes: Record<string, Purpose> }
+  | { ok: false; error: string };
+
+/** Free VLAN IDs and subnets for new networks: 20, 30, ... and 192.168.<id>.0/24 where free. */
+function addresses(sw: Switch, subnets: Subnet[], n: number): { vid: number; third: number }[] {
+  const used = new Set(takenVids(sw));
+  const nets = new Set(subnets.map((s) => s.address));
+  const thirds = new Set(subnets.map((s) => Number(s.address.split('.')[2])));
+  const out: { vid: number; third: number }[] = [];
+  for (let vid = 20; out.length < n && vid < 4000; vid += 10) {
+    if (used.has(vid)) continue;
+    let third = vid < 255 ? vid : 200;
+    while ((nets.has(`192.168.${third}.0`) || thirds.has(third) || out.some((o) => o.third === third)) && third < 254) third++;
+    out.push({ vid, third });
+  }
+  return out;
+}
+
+/** Ops naming the same section twice (an include added by several parts) keep the first. */
+function dedupe(ops: UciOp[]): UciOp[] {
+  const seen = new Set<string>();
+  return ops.filter((o) => {
+    if (o.op !== 'add' || !o.name) return true;
+    const k = `${o.config}.${o.name}`;
+    if (seen.has(k)) return false;
+    seen.add(k);
+    return true;
+  });
+}
+
+export function planHome(p: HomePlanInput): HomePlan {
+  if (p.sw.unsupported) return { ok: false, error: 'This router’s ports are set up in a way netui cannot change, so it cannot add networks.' };
+  if (!canAddVlan(p.sw)) return { ok: false, error: 'The switch has no room for more networks.' };
+  if (p.create.length && !p.ssidBase.trim()) return { ok: false, error: 'Give the WiFi a name.' };
+  for (const k of p.create) {
+    const key = p.keys[k] ?? '';
+    if (key.length < 8 || key.length > 63) return { ok: false, error: `The ${GROUPS[k].label} WiFi password needs 8 to 63 characters.` };
+    if (p.network[GROUPS[k].name] || zoneOfNetwork(p.firewall, GROUPS[k].name)) return { ok: false, error: `A network called ${GROUPS[k].name} is already there.` };
+  }
+  const lanZone = zoneOfNetwork(p.firewall, 'lan');
+  if (!lanZone) return { ok: false, error: 'The main network (LAN) has no firewall zone.' };
+
+  const slots = addresses(p.sw, p.subnets, p.create.length);
+  const drafts: (NewNetworkDraft & { internet?: boolean })[] = p.create.map((k, i) => {
+    const { vid, third } = slots[i]!;
+    return {
+      name: GROUPS[k].name,
+      vid: String(vid),
+      address: `192.168.${third}.1`,
+      prefix: 24,
+      dhcpEnabled: true,
+      rangeStart: `192.168.${third}.100`,
+      rangeEnd: `192.168.${third}.249`,
+      leasetime: '12h',
+      isolation: 'isolated',
+      allPorts: true,
+      internet: GROUPS[k].internet,
+    };
+  });
+  const netOf = (k: Assign): string | undefined => (k === 'family' ? 'lan' : (p.existing[k] ?? (p.create.includes(k) ? GROUPS[k].name : undefined)));
+
+  // Devices: WiFi ones join the WiFi; wired ones alone on a gateway port move with it.
+  const moves = new Map<string, Move>();
+  const natives: Record<string, number> = {};
+  for (const c of p.clients) {
+    const to = p.assign[c.mac];
+    const network = to && netOf(to);
+    if (!to || !network || c.network === network) continue;
+    const m = moves.get(network) ?? { key: to, network, wifi: [], ports: [], manual: [] };
+    moves.set(network, m);
+    if (c.wireless) m.wifi.push(c);
+    else if (p.movePorts && c.wired?.alone && !c.wired.ap && !c.wired.mesh && p.sw.ports.some((x) => x.name === c.wired!.port && x.role !== 'wan')) {
+      const vid = to === 'family' ? undefined : (drafts.find((d) => d.name === network)?.vid ?? p.sw.vlans.find((v) => v.networks.includes(network))?.vid);
+      const lanVid = p.sw.vlans.find((v) => v.networks.includes('lan'))?.vid;
+      const target = vid !== undefined ? Number(vid) : lanVid;
+      if (target !== undefined) {
+        natives[c.wired.port] = target;
+        m.ports.push({ client: c, port: c.wired.port });
+      } else m.manual.push(c);
+    } else m.manual.push(c);
+  }
+
+  const ops: UciOp[] = [];
+  ops.push(...createNetworksOps(drafts, { sw: p.sw, network: p.network, firewall: p.firewall, wireless: p.wireless, natives }));
+  if (drafts.length && !ops.length) return { ok: false, error: 'The switch has no room for more networks.' };
+
+  // WiFi for each new group, on every radio of this router.
+  const planned: PlannedNetwork[] = [];
+  p.create.forEach((k, i) => {
+    const g = GROUPS[k];
+    const ssid = `${p.ssidBase.trim()} ${g.label}`.slice(0, 32);
+    if (p.radios.length && p.wireless) {
+      const d = { ...newWlanDraft(p.radios, g.name), ssid, key: p.keys[k]!, isolate: g.isolateClients, guest: k === 'guests' };
+      ops.push(...wlanOps(d, undefined, p.wireless));
+    }
+    planned.push({ key: k, network: g.name, vid: Number(drafts[i]!.vid), address: drafts[i]!.address, ssid: p.radios.length ? ssid : undefined, key_: p.keys[k], created: true });
+  });
+  for (const [k, n] of Object.entries(p.existing) as [GroupKey, string][]) planned.push({ key: k, network: n, created: false });
+
+  // The main network reaches what it controls: one share each ("LAN can reach everything on Smart Home").
+  const shares: Share[] = [];
+  let n = 1;
+  for (const k of p.create.filter((k) => GROUPS[k].familyReaches)) {
+    while (p.firewall[`netui_share_all_${n}`]) n++;
+    const section = `netui_share_all_${n++}`;
+    const name = `${networkLabel('lan')} can reach everything on ${GROUPS[k].label}`;
+    const values: Record<string, UciValue> = { name, src: lanZone.name, dest: GROUPS[k].name, proto: 'all', target: 'ACCEPT' };
+    ops.push({ op: 'add', config: 'firewall', type: 'rule', name: section, values });
+    shares.push({ section, name, verb: 'all', enabled: true, src: { kind: 'network', network: 'lan' }, dest: { kind: 'network', network: GROUPS[k].name }, srcZone: lanZone.name, destZone: GROUPS[k].name });
+  }
+  if (p.relay && shares.length) {
+    // The relay's rules need the new zones: as they will be once applied.
+    const future: UciConfig = { ...p.firewall };
+    for (const d of drafts) {
+      future[`_new_${d.name}`] = { '.name': `_new_${d.name}`, '.type': 'zone', '.anonymous': true, '.index': 9999, name: d.name, network: [d.name], input: 'REJECT' } as never;
+    }
+    const ctx = { fw: future, subnets: p.subnets, clients: p.clients };
+    ops.push(...discoveryOps(future, discoveryFor([...sharesOf(p.firewall, p.subnets), ...shares], ctx)));
+  }
+  if (p.approval) ops.push(...approvalNetworkOps(p.firewall, 'lan', true, p.clients, p.aps));
+  if (p.counting) ops.push(...watchOps(p.firewall, true));
+
+  const purposes: Record<string, Purpose> = { lan: 'trusted' };
+  for (const k of p.create) purposes[GROUPS[k].name] = GROUPS[k].purpose;
+  return { ok: true, ops: dedupe(ops), networks: planned, moves: [...moves.values()], purposes };
+}
+
+/** "Living room TV, speaker and 3 more" */
+export function deviceList(cs: Client[], max = 3): string {
+  const names = cs.map(displayName);
+  if (names.length <= max) return names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : (names[0] ?? '');
+  return `${names.slice(0, max).join(', ')} and ${names.length - max} more`;
+}
