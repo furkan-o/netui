@@ -37,6 +37,7 @@ import type { ComponentChildren, JSX } from 'preact';
 import { SetupBanner } from './SetupBanner';
 
 // The health check's rules are a lazy chunk; the banner appears once they load.
+const ApprovalBanner = lazy(() => import('./ApprovalBanner').then((m) => ({ default: m.ApprovalBanner })));
 const HealthBanner = lazy(() => import('./HealthBanner').then((m) => ({ default: m.HealthBanner })));
 
 // Download in the brand blue, upload in its cyan end: the same two everywhere.
@@ -788,6 +789,9 @@ export function DashboardPage() {
         <SetupBanner />
         <Suspense fallback={null}>
           <HealthBanner />
+        </Suspense>
+        <Suspense fallback={null}>
+          <ApprovalBanner />
         </Suspense>
         <Hero />
         <HealthStrip />

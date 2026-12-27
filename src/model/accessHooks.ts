@@ -11,6 +11,8 @@ import type { Client } from './clients';
 import { useWanExposure } from './hooks';
 import { lanUplink, wanNetworks, type Subnet } from './network';
 import { inBedtime, normalizePeople, pauseState, wallClock } from './people';
+import { frameMac } from './clients';
+import { normalizeApproval, isWaiting } from './approval';
 import { normalizeTunnel } from './tunnel';
 import { normalizeUpnp } from './upnp';
 
@@ -71,6 +73,14 @@ export function useAccessContext(base: { fw: UciConfig; subnets: Subnet[]; clien
   const minute = Math.floor(Date.now() / 60_000);
   const outside = useMemo<Outside>(() => {
     const out: Outside = people(fw, zone, new Date(minute * 60_000));
+    // New devices waiting for approval: nothing passes the router for them yet.
+    const approval = normalizeApproval(fw);
+    for (const c of clients) {
+      if (isWaiting(c, approval)) {
+        out.paused ??= {};
+        out.paused[c.mac] = `${c.name ?? frameMac(c)} is new and waits for approval (Firewall & Security > New Devices): it gets an address from the router and nothing else until approved.`;
+      }
+    }
     if (upnp?.enabled && upnpd) {
       const s = sectionsOfType(upnpd, 'upnpd')[0];
       const nets = list(s?.internal_iface);
@@ -90,7 +100,7 @@ export function useAccessContext(base: { fw: UciConfig; subnets: Subnet[]; clien
     }
     return out;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [fw, zone, minute, upnpd, mappings, tunnel?.state, opennds, network]);
+  }, [fw, zone, minute, upnpd, mappings, tunnel?.state, opennds, network, clients]);
 
   const ctx = useMemo<AccessContext>(
     () => ({ fw, subnets, clients, uiZone, wireless, network, dhcp, outside, uplinkNetworks, extras, forcers }),

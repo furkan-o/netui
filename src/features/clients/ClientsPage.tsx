@@ -10,6 +10,7 @@ import { normalizeUsage } from '../../model/usage';
 import { limitSummary } from '../../model/speedLimit';
 import { SpeedLimit } from './SpeedLimit';
 import { useApply } from '../../api/useApply';
+import { getSession } from '../../api/ubus';
 import {
   clientAddresses,
   clientSettings,
@@ -25,6 +26,7 @@ import {
 } from '../../model/clients';
 import { clientExperience } from '../../model/experience';
 import { blockOps, unblockOps } from '../../model/firewall';
+import { approveOps, isWaiting, normalizeApproval, unapproveOps, waitingDevices, waitingText, type Approval } from '../../model/approval';
 import { clientRate, useClientDetails } from '../../model/hooks';
 import { networkLabel, type Subnet } from '../../model/network';
 import { traffic } from '../../model/traffic';
@@ -145,7 +147,7 @@ function usage(c: Client): string | undefined {
   return t ? formatBytes(t.total) : undefined;
 }
 
-function ClientRow({ c, selected, onSelect }: { c: Client; selected: boolean; onSelect: () => void }) {
+function ClientRow({ c, selected, onSelect, waiting }: { c: Client; selected: boolean; onSelect: () => void; waiting?: boolean }) {
   const vendor = vendorLabel(c.mac);
   return (
     <tr data-clickable aria-selected={selected} onClick={onSelect}>
@@ -153,6 +155,7 @@ function ClientRow({ c, selected, onSelect }: { c: Client; selected: boolean; on
         <span class="flex items-center gap-2.5">
           <ClientIcon c={c} />
           <span class={`max-w-[220px] truncate font-medium ${isOffline(c) ? 'text-muted' : ''}`}>{displayName(c)}</span>
+          {waiting && <Pill tone="warn">Waiting</Pill>}
           {c.repeater && <Pill>Repeater</Pill>}
           {c.reservation?.ip && <Pill>Fixed IP</Pill>}
           {c.limit && <Pill>Limited</Pill>}
@@ -293,7 +296,7 @@ function usePeriodUsage(mac: string): string | undefined {
   return host ? `↓ ${formatBytes(host.rx)} / ↑ ${formatBytes(host.tx)}` : 'None counted';
 }
 
-function Overview({ c }: { c: Client }) {
+function Overview({ c, waiting }: { c: Client; waiting?: boolean }) {
   const w = c.wireless;
   const period = usePeriodUsage(frameMac(c));
   const e = experienceOf(c);
@@ -306,6 +309,8 @@ function Overview({ c }: { c: Client }) {
             'Status',
             c.block?.enabled ? (
               <Pill tone="bad">Blocked</Pill>
+            ) : waiting ? (
+              <Pill tone="warn">Waiting for approval</Pill>
             ) : isOffline(c) ? (
               <Pill>Offline</Pill>
             ) : (
@@ -397,6 +402,9 @@ function Settings({ c, subnets, dhcp, fw }: { c: Client; subnets: Subnet[]; dhcp
   const name = displayName(c);
   const block = c.block;
   const unblock = block && fw ? unblockOps(frameMac(c), block, fw) : null;
+  const approval: Approval = normalizeApproval(fw);
+  const waiting = isWaiting(c, approval);
+  const approvedHere = !waiting && !!c.network && approval.networks.includes(c.network);
 
   return (
     <div class="px-5">
@@ -465,6 +473,22 @@ function Settings({ c, subnets, dhcp, fw }: { c: Client; subnets: Subnet[]; dhcp
       </Suspense>
 
       <FormSection title="Access">
+        {waiting && fw && (
+          <div class="space-y-3 border-b border-line py-2.5">
+            <p class="text-muted">{waitingText(c)}</p>
+            <Button variant="primary" disabled={apply.busy} onClick={() => apply.start(approveOps(fw, [c]), { returnTo: path(c) })}>
+              Approve
+            </Button>
+          </div>
+        )}
+        {approvedHere && fw && !getSession()?.readOnly && (
+          <div class="flex items-center justify-between gap-4 border-b border-line py-2.5">
+            <p class="text-muted">Approved on {networkLabel(c.network!)}, where new devices wait for approval.</p>
+            <Button disabled={apply.busy} onClick={() => apply.start(unapproveOps(fw, c), { returnTo: path(c) })}>
+              Take Back
+            </Button>
+          </div>
+        )}
         {block?.enabled ? (
           <div class="space-y-3 py-2.5">
             <p class="text-muted">
@@ -534,7 +558,7 @@ function ClientDrawer({
         ]}
       />
       {tab === 'overview' ? (
-        <Overview c={c} />
+        <Overview c={c} waiting={!!fw && isWaiting(c, normalizeApproval(fw))} />
       ) : tab === 'connections' ? (
         <ConnectionsTable ips={clientAddresses(c)} />
       ) : tab === 'access' ? (
@@ -584,6 +608,9 @@ export function ClientsPage() {
   // A repeater's WiFi address (usage history, older links) opens its row.
   const current = selected ? clients.find((c) => c.mac === selected || c.linkMac === selected) : undefined;
   const online = clients.length - count('offline');
+  const approval = useMemo(() => normalizeApproval(firewall.data), [firewall.data]);
+  const waiting = waitingDevices(clients, approval);
+  const apply = useApply();
 
   return (
     <Page title="Client Devices" subtitle={`${online} online · ${clients.length} known`}>
@@ -592,6 +619,25 @@ export function ClientsPage() {
         <div class="mb-3">
           <Banner tone="warn" role="status" actions={<Button onClick={() => navigate('/clients')}>Dismiss</Button>}>
             No known client has the MAC address {params.mac}.
+          </Banner>
+        </div>
+      )}
+      {waiting.length > 0 && firewall.data && (
+        <div class="mb-3">
+          <Banner
+            tone="warn"
+            role="status"
+            actions={
+              !getSession()?.readOnly && (
+                <Button disabled={apply.busy} onClick={() => apply.start(approveOps(firewall.data!, waiting), { returnTo: '/clients' })}>
+                  Approve {waiting.length === 1 ? 'It' : `All ${waiting.length}`}
+                </Button>
+              )
+            }
+          >
+            {waiting.length === 1
+              ? `${displayName(waiting[0]!)} is new on ${networkLabel(waiting[0]!.network!)} and waits for approval: it has no internet until you approve it.`
+              : `${waiting.length} new devices wait for approval: ${waiting.slice(0, 3).map(displayName).join(', ')}${waiting.length > 3 ? ' and more' : ''}. They have no internet until you approve them.`}
           </Banner>
         </div>
       )}
@@ -645,6 +691,7 @@ export function ClientsPage() {
                 <ClientRow
                   key={c.mac}
                   c={c}
+                  waiting={isWaiting(c, approval)}
                   selected={c.mac === selected}
                   onSelect={() => navigate(c.mac === selected ? '/clients' : path(c))}
                 />

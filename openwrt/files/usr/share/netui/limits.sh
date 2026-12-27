@@ -22,6 +22,16 @@
 #   network stay reachable. Connections the flow offloader already took over
 #   skip it until they close.
 #
+# netui_approval (list network, list mac): new devices wait for approval.
+#   On those networks a device whose MAC is not listed gets addresses, names
+#   and time from the router and nothing else: the inet table rejects what it
+#   sends through the router and to the router's other services, and the
+#   bridge table drops what it sends to other devices on the same network
+#   that the router bridges itself (its own ports and WiFi; an access point
+#   bridges its own clients without asking). On a VLAN-filtering bridge,
+#   tagged frames are matched by VLAN and untagged ones by the VLAN's untagged
+#   ports and WiFi interfaces.
+#
 # Bedtime is in the router's time zone, a night per bed_day ("Mon" is the
 # night from Monday into Tuesday). nft compares hours and days in UTC and does
 # not move the day when it converts a local hour, so the windows are turned
@@ -122,9 +132,85 @@ uci.foreach("firewall", "netui_person", (s) => {
 				(p[2] < 1440 ? ` meta hour < ${hhmm(p[2])}` : "") + " reject");
 });
 
+// New devices wait for approval (netui_approval, see the header).
+const appr = uci.get_all("firewall", "netui_approval");
+const approved = [], l3 = [], l2 = [], l2pre = [];
+if (appr?.[".type"] == "netui_approval" && appr.enabled != "0" && length(list(appr.network))) {
+	for (let m in list(appr.mac))
+		if (match(m, mac_re) && index(approved, lc(m)) < 0)
+			push(approved, lc(m));
+	let dump, wifi;
+	const bus = require("ubus").connect();
+	if (bus) {
+		dump = bus.call("network.interface", "dump")?.interface;
+		wifi = bus.call("network.wireless", "status");
+		bus.disconnect();
+	}
+	const dev_re = /^[A-Za-z0-9_.@-]{1,15}$/;
+	const q = (d) => `"${d}"`;
+	const sys = (p) => trim(require("fs").readfile(p) ?? "");
+	for (let n in list(appr.network)) {
+		if (!match(n, /^[A-Za-z0-9_]+$/))
+			continue;
+		let dev;
+		for (let i in dump ?? [])
+			if (i.interface == n)
+				dev = i.l3_device ?? i.device;
+		dev ??= uci.get("network", n, "device");
+		if (!dev || !match(dev, dev_re))
+			continue;
+		push(l3, dev);
+		// The same network: frames the router bridges between its own ports and WiFi.
+		const sub = match(dev, /^(.+)\.([0-9]+)$/);
+		if (sys(`/sys/class/net/${dev}/bridge/vlan_filtering`) == "0") {
+			push(l2, `meta ibrname ${q(dev)} ether saddr != @approved drop`);
+		}
+		else if (sub && sys(`/sys/class/net/${sub[1]}/bridge/vlan_filtering`) == "1") {
+			const br = sub[1], vid = +sub[2], ports = [];
+			// Tagged frames (trunks to access points, the mesh) show their VLAN
+			// only before the bridge takes the tag (prerouting): there they are
+			// dropped unless they are for the router itself (its MACs) or for
+			// everyone (DHCP, ARP), which the inet table then deals with.
+			const macs = [];
+			for (let d in [ br, dev ]) {
+				const m = lc(sys(`/sys/class/net/${d}/address`));
+				if (match(m, mac_re) && index(macs, m) < 0)
+					push(macs, m);
+			}
+			// (MAC matches before the VLAN one: after it nft reads them inside the VLAN header.)
+			push(l2pre, `meta ibrname ${q(br)} ether daddr & 01:00:00:00:00:00 == 00:00:00:00:00:00 ether daddr != { ${join(", ", macs)} } ether saddr != @approved vlan id ${vid} drop`);
+			// Untagged ones (its ports, its WiFi) only after, and only by port.
+			uci.foreach("network", "bridge-vlan", (v) => {
+				if (v.device != br || +v.vlan != vid)
+					return;
+				for (let p in list(v.ports)) {
+					const m = match(p, /^([^:]+)(:(.*))?$/);
+					if (m && (m[3] == null || index(m[3], "u") >= 0) && match(m[1], dev_re))
+						push(ports, m[1]);
+				}
+			});
+			for (let r, radio in wifi ?? {})
+				for (let i in radio.interfaces ?? [])
+					if (index(list(i.config?.network), n) >= 0 && i.ifname && match(i.ifname, dev_re))
+						push(ports, i.ifname);
+			if (length(ports))
+				push(l2, `meta ibrname ${q(br)} iifname { ${join(", ", map(ports, q))} } ether type != 8021q ether saddr != @approved drop`);
+		}
+	}
+}
+const approved_set = `\tset approved {\n\t\ttype ether_addr\n${length(approved) ? `\t\telements = { ${join(", ", approved)} }\n` : ""}\t}\n`;
+
 print("add table bridge netui\ndelete table bridge netui\n");
-if (length(down) || length(up)) {
+if (length(down) || length(up) || length(l2) || length(l2pre)) {
 	print("table bridge netui {\n");
+	if (length(l2) || length(l2pre)) {
+		print(approved_set);
+		print("\tchain approval {\n\t\ttype filter hook forward priority 0; policy accept;\n");
+		for (let r in l2) print(`\t\t${r}\n`);
+		print("\t}\n\tchain approval_tagged {\n\t\ttype filter hook prerouting priority 0; policy accept;\n");
+		for (let r in l2pre) print(`\t\t${r}\n`);
+		print("\t}\n");
+	}
 	print("\tchain download {\n\t\ttype filter hook output priority 0; policy accept;\n");
 	for (let r in down) print(`\t\t${r}\n`);
 	print("\t}\n\tchain upload {\n\t\ttype filter hook input priority 0; policy accept;\n");
@@ -132,8 +218,19 @@ if (length(down) || length(up)) {
 	print("\t}\n}\n");
 }
 print("add table inet netui\ndelete table inet netui\n");
-if (length(blocks)) {
-	print("table inet netui {\n\tchain forward {\n\t\ttype filter hook forward priority filter - 1; policy accept;\n");
+if (length(blocks) || length(l3)) {
+	print("table inet netui {\n");
+	if (length(l3)) {
+		const devs = join(", ", map(l3, (d) => `"${d}"`));
+		print(approved_set);
+		// The router itself: addresses, names and time only.
+		print("\tchain approval_in {\n\t\ttype filter hook input priority filter - 1; policy accept;\n");
+		print(`\t\tiifname { ${devs} } ether saddr != @approved meta l4proto { tcp, udp } th dport != { 53, 67, 68, 123, 546, 547 } reject\n`);
+		print("\t}\n");
+	}
+	print("\tchain forward {\n\t\ttype filter hook forward priority filter - 1; policy accept;\n");
+	if (length(l3))
+		print(`\t\tiifname { ${join(", ", map(l3, (d) => `"${d}"`))} } ether saddr != @approved reject\n`);
 	for (let r in blocks) print(`\t\t${r}\n`);
 	print("\t}\n}\n");
 }

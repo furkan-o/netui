@@ -1,0 +1,158 @@
+#!/bin/sh
+# Inside the OpenWrt rootfs container (scripts/test-approval.sh): netui's
+# firewall script with new devices waiting for approval on the LAN, on a
+# VLAN-filtering bridge as netui sets one up (LAN = VLAN 1 on br-lan.1, IoT =
+# VLAN 10 on br-lan.10), probed between network namespaces:
+#   ok1 (LAN, approved)  w1 (LAN, waiting)  t1 (LAN behind a trunk, waiting)
+#   i1, i2 (IoT, no approval there)
+mkdir -p /var/lock /var/run/netns
+if command -v apk >/dev/null; then
+	apk update >/dev/null 2>&1 && apk add ip-full ip-bridge python3-light >/dev/null 2>&1
+else
+	opkg update >/dev/null 2>&1 && opkg install ip-full ip-bridge python3-light >/dev/null 2>&1
+fi || { echo 'installing the test tools failed' >&2; exit 1; }
+cp /src/openwrt/files/usr/share/netui/limits.sh /tmp/limits.sh
+
+cat > /etc/config/network <<'NET'
+config device
+	option name 'br-lan'
+	option type 'bridge'
+	list ports 'vok1'
+	list ports 'vw1'
+	list ports 'vtrunk'
+	list ports 'vi1'
+	list ports 'vi2'
+config bridge-vlan
+	option device 'br-lan'
+	option vlan '1'
+	list ports 'vok1:u*'
+	list ports 'vw1:u*'
+	list ports 'vtrunk:t'
+config bridge-vlan
+	option device 'br-lan'
+	option vlan '10'
+	list ports 'vi1:u*'
+	list ports 'vi2:u*'
+	list ports 'vtrunk:t'
+config interface 'lan'
+	option device 'br-lan.1'
+config interface 'iot'
+	option device 'br-lan.10'
+config interface 'guest'
+	option device 'br-guest'
+NET
+cat > /etc/config/firewall <<'FW'
+config netui_approval 'netui_approval'
+	list network 'lan'
+	list network 'guest'
+	list mac '02:00:00:00:01:01'
+	list mac '02:00:00:00:20:01'
+FW
+
+ip link add br-lan type bridge vlan_filtering 1
+ip link set br-lan up
+bridge vlan add dev br-lan vid 1 self
+bridge vlan add dev br-lan vid 10 self
+for v in 1:1 10:10; do
+	vid=${v%:*}; o=${v#*:}
+	ip link add link br-lan name br-lan.$vid type vlan id $vid
+	ip addr add 192.168.$o.1/24 dev br-lan.$vid
+	ip link set br-lan.$vid up
+done
+sysctl -qw net.ipv4.ip_forward=1
+host() { # name vid ip mac
+	ip netns add $1
+	ip link add v$1 type veth peer name p$1
+	ip link set v$1 master br-lan up
+	bridge vlan del dev v$1 vid 1
+	bridge vlan add dev v$1 vid $2 pvid untagged
+	ip link set p$1 netns $1
+	ip netns exec $1 ip link set lo up
+	ip netns exec $1 ip link set p$1 address $4
+	ip netns exec $1 ip link set p$1 up
+	ip netns exec $1 ip addr add $3/24 dev p$1
+	ip netns exec $1 ip route add default via ${3%.*}.1
+}
+host ok1 1 192.168.1.10 02:00:00:00:01:01
+host w1 1 192.168.1.11 02:00:00:00:01:02
+host i1 10 192.168.10.10 02:00:00:00:10:01
+host i2 10 192.168.10.11 02:00:00:00:10:02
+# A trunk (an access point's uplink) with a device on VLAN 1 behind it.
+ip netns add t1
+ip link add vtrunk type veth peer name ptrunk
+ip link set vtrunk master br-lan up
+bridge vlan del dev vtrunk vid 1
+bridge vlan add dev vtrunk vid 1
+bridge vlan add dev vtrunk vid 10
+ip link set ptrunk netns t1
+ip netns exec t1 ip link set lo up
+ip netns exec t1 ip link set ptrunk up
+ip netns exec t1 ip link add link ptrunk name pt.1 type vlan id 1
+ip netns exec t1 ip link set pt.1 address 02:00:00:00:01:09
+ip netns exec t1 ip link set pt.1 up
+ip netns exec t1 ip addr add 192.168.1.19/24 dev pt.1
+ip netns exec t1 ip route add default via 192.168.1.1
+
+# A network on a plain bridge (no VLAN filtering), as on a stock router.
+ip link add br-guest type bridge
+ip addr add 192.168.20.1/24 dev br-guest
+ip link set br-guest up
+plain() { # name ip mac
+	ip netns add $1
+	ip link add v$1 type veth peer name p$1
+	ip link set v$1 master br-guest up
+	ip link set p$1 netns $1
+	ip netns exec $1 ip link set lo up
+	ip netns exec $1 ip link set p$1 address $3
+	ip netns exec $1 ip link set p$1 up
+	ip netns exec $1 ip addr add $2/24 dev p$1
+	ip netns exec $1 ip route add default via 192.168.20.1
+}
+plain gok 192.168.20.10 02:00:00:00:20:01
+plain gw 192.168.20.11 02:00:00:00:20:02
+
+# Listeners: the router (22 = admin, 53 = DNS), every device on 80.
+L="python3 /src/test/approval/listen.py"
+$L 22 53 > /dev/null &
+for h in ok1 w1 t1 i1 i2 gok gw; do ip netns exec $h $L 80 > /dev/null & done
+sleep 1
+
+sh /tmp/limits.sh >/tmp/limits.out 2>&1
+nft list table bridge netui >/dev/null 2>&1 || { echo "FAIL: no bridge table"; cat /tmp/limits.out; exit 1; }
+
+fail=0
+probe() { # from ip port want
+	got=$(ip netns exec $1 python3 /src/test/approval/listen.py --connect $2 $3)
+	if [ "$got" = "$4" ]; then echo "ok   $1 -> $2:$3 $got"; else echo "FAIL $1 -> $2:$3: got $got, want $4"; fail=1; fi
+}
+# Approved: everything as before.
+probe ok1 192.168.1.1 22 open
+probe ok1 192.168.10.10 80 open
+probe ok1 192.168.1.19 80 refused-or-blocked
+# Waiting on an access port: DNS on the router only.
+probe w1 192.168.1.1 53 open
+probe w1 192.168.1.1 22 refused-or-blocked
+probe w1 192.168.10.10 80 refused-or-blocked
+probe w1 192.168.1.10 80 refused-or-blocked
+probe ok1 192.168.1.11 80 refused-or-blocked
+# Waiting behind a trunk (tagged frames): the same.
+probe t1 192.168.1.1 53 open
+probe t1 192.168.1.10 80 refused-or-blocked
+probe t1 192.168.10.10 80 refused-or-blocked
+# IoT has no approval: untouched, also the same VLAN through the trunk port.
+probe i1 192.168.10.11 80 open
+probe i1 192.168.1.1 22 open
+# The plain bridge: the same, by bridge name.
+probe gok 192.168.20.1 22 open
+probe gw 192.168.20.1 53 open
+probe gw 192.168.20.1 22 refused-or-blocked
+probe gw 192.168.20.10 80 refused-or-blocked
+probe gok 192.168.20.11 80 refused-or-blocked
+probe gw 192.168.10.10 80 refused-or-blocked
+nft list table bridge netui | grep -E "drop" | sed 's/^/     /'
+# nft must keep the rules as written: a MAC match read inside the VLAN header
+# prints as "vlan pcp", "@ll,..." and the like.
+if nft list table bridge netui | grep -qE '@ll|vlan pcp|vlan dei'; then echo "FAIL: nft compiled a rule into something else"; fail=1; fi
+# The trunk rule also lets a waiting device reach the router itself: the
+# frames to its MAC pass, so DNS above worked through the trunk.
+exit $fail

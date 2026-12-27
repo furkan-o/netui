@@ -46,6 +46,7 @@ import { TrafficRulesTab } from './TrafficRulesTab';
 import { LUCI_FIREWALL, LUCI_RULES, PLAN, PROTOCOLS, protoLabel, type Host } from './shared';
 import { DmzCard } from './Dmz';
 
+const ApprovalTab = lazy(() => import('./ApprovalTab').then((m) => ({ default: m.ApprovalTab })));
 const SharingTab = lazy(() => import('./SharingTab').then((m) => ({ default: m.SharingTab })));
 const AccessMapTab = lazy(() => import('./AccessMapTab').then((m) => ({ default: m.AccessMapTab })));
 
@@ -234,7 +235,7 @@ function PortForwardForm({
   );
 }
 
-type Tab = 'policies' | 'sharing' | 'rules' | 'forwards' | 'filtering' | 'blocked' | 'access';
+type Tab = 'policies' | 'sharing' | 'approval' | 'rules' | 'forwards' | 'filtering' | 'blocked' | 'access';
 
 const TABS: { value: Tab; label: string }[] = [
   { value: 'policies', label: 'Policies' },
@@ -243,6 +244,7 @@ const TABS: { value: Tab; label: string }[] = [
   { value: 'forwards', label: 'Port Forwarding' },
   { value: 'filtering', label: 'Ad Blocking & Filtering' },
   { value: 'blocked', label: 'Blocked Devices' },
+  { value: 'approval', label: 'New Devices' },
   { value: 'access', label: 'Access Map' },
 ];
 
@@ -376,6 +378,10 @@ export function FirewallPage() {
       ) : tab === 'sharing' ? (
         <Suspense fallback={<Loading />}>
           <SharingTab fw={fw} dhcp={dhcp.data} subnets={subnets} clients={clients} uiZone={uiZone} />
+        </Suspense>
+      ) : tab === 'approval' ? (
+        <Suspense fallback={<Loading />}>
+          <ApprovalTab fw={fw} subnets={subnets} clients={clients} />
         </Suspense>
       ) : tab === 'rules' ? (
         <TrafficRulesTab fw={fw} subnets={subnets} clients={clients} network={network} />

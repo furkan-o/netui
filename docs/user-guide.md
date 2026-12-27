@@ -412,6 +412,17 @@ by the shares. Some TVs and older streaming boxes are found another way
 (SSDP) that the relay does not pass; use the device's address in the app if it
 does not show up.
 
+**New Devices** keeps a device the router has never seen off your network
+until you say so. Switch it on for a network (your main one, say; leave it
+off where guests come and go): everything connected at that moment is
+approved, so nothing stops working. After that, a new device gets an address
+and nothing else, no internet, no other networks and no other devices the
+router connects itself, until you press **Approve**, here, in its panel under
+**Client Devices**, or from the banner on the Dashboard. **Block** keeps it out
+for good. Devices on the same access point can still reach each other (the
+access point connects them itself), and a phone that picks a new private
+address for your WiFi after forgetting it counts as new.
+
 **Access Map** (the last tab) shows who can reach what. Pick a network or a
 device: what can reach it is on the left, what it can reach is on the right.
 

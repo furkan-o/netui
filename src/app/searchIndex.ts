@@ -38,6 +38,7 @@ const ENTRIES: Entry[] = [
   ['Network Checks', '/settings/security', 'Firewall & Security', 'Access Map', 'Checks', 'is my dmz right isolated servers guests cameras smart home purpose'],
   ['Sharing Between Networks', '/settings/security', 'Firewall & Security', 'Sharing', undefined, 'share cast stream print scan files tv printer speaker guests iot across networks vlan discovery mdns relay'],
   ['Can This Reach That?', '/settings/security', 'Firewall & Security', 'Sharing', 'Can this reach that?', 'why cannot reach blocked connect between networks'],
+  ['New Devices Wait for Approval', '/settings/security', 'Firewall & Security', 'New Devices', undefined, 'approve new device quarantine unknown device intruder join network allow'],
   ['Zone Policies', '/settings/security', 'Firewall & Security', 'Policies', 'Zone Policies', 'zones isolation guest lan wan between networks'],
   ['Router Access from the Internet', '/settings/security', 'Firewall & Security', 'Policies', 'Router Access from the Internet', 'ping wan ssh remote admin'],
   ['Traffic Rules', '/settings/security', 'Firewall & Security', 'Traffic Rules', undefined, 'firewall rule allow block schedule'],
