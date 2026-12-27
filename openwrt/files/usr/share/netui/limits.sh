@@ -139,6 +139,17 @@ if (appr?.[".type"] == "netui_approval" && appr.enabled != "0" && length(list(ap
 	for (let m in list(appr.mac))
 		if (match(m, mac_re) && index(approved, lc(m)) < 0)
 			push(approved, lc(m));
+	// Access points this gateway adopted are approved whatever the list says:
+	// they carry the traffic of everyone else, and fetch their own updates.
+	let reg;
+	try {
+		reg = json(require("fs").readfile("/etc/netui/devices.json") ?? "{}");
+	}
+	catch (e) {
+	}
+	for (let m in keys(reg?.devices ?? {}))
+		if (match(m, mac_re) && index(approved, lc(m)) < 0)
+			push(approved, lc(m));
 	let dump, wifi;
 	const bus = require("ubus").connect();
 	if (bus) {
@@ -225,7 +236,8 @@ if (length(blocks) || length(l3)) {
 		print(approved_set);
 		// The router itself: addresses, names and time only.
 		print("\tchain approval_in {\n\t\ttype filter hook input priority filter - 1; policy accept;\n");
-		print(`\t\tiifname { ${devs} } ether saddr != @approved meta l4proto { tcp, udp } th dport != { 53, 67, 68, 123, 546, 547 } reject\n`);
+		// Only what the device starts: replies to the router (adopting a new access point, say) get through.
+		print(`\t\tiifname { ${devs} } ether saddr != @approved ct state new meta l4proto { tcp, udp } th dport != { 53, 67, 68, 123, 546, 547 } reject\n`);
 		print("\t}\n");
 	}
 	print("\tchain forward {\n\t\ttype filter hook forward priority filter - 1; policy accept;\n");

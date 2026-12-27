@@ -18,6 +18,7 @@ config device
 	option name 'br-lan'
 	option type 'bridge'
 	list ports 'vok1'
+	list ports 'vap1'
 	list ports 'vw1'
 	list ports 'vtrunk'
 	list ports 'vi1'
@@ -26,6 +27,7 @@ config bridge-vlan
 	option device 'br-lan'
 	option vlan '1'
 	list ports 'vok1:u*'
+	list ports 'vap1:u*'
 	list ports 'vw1:u*'
 	list ports 'vtrunk:t'
 config bridge-vlan
@@ -41,6 +43,9 @@ config interface 'iot'
 config interface 'guest'
 	option device 'br-guest'
 NET
+# An adopted access point (the gateway's registry), not in the list: approved all the same.
+mkdir -p /etc/netui
+echo '{"devices":{"02:00:00:00:01:03":{"name":"Lab AP"}}}' > /etc/netui/devices.json
 cat > /etc/config/firewall <<'FW'
 config netui_approval 'netui_approval'
 	list network 'lan'
@@ -74,6 +79,7 @@ host() { # name vid ip mac
 	ip netns exec $1 ip route add default via ${3%.*}.1
 }
 host ok1 1 192.168.1.10 02:00:00:00:01:01
+host ap1 1 192.168.1.12 02:00:00:00:01:03
 host w1 1 192.168.1.11 02:00:00:00:01:02
 host i1 10 192.168.10.10 02:00:00:00:10:01
 host i2 10 192.168.10.11 02:00:00:00:10:02
@@ -114,7 +120,7 @@ plain gw 192.168.20.11 02:00:00:00:20:02
 # Listeners: the router (22 = admin, 53 = DNS), every device on 80.
 L="python3 /src/test/approval/listen.py"
 $L 22 53 > /dev/null &
-for h in ok1 w1 t1 i1 i2 gok gw; do ip netns exec $h $L 80 > /dev/null & done
+for h in ok1 w1 t1 ap1 i1 i2 gok gw; do ip netns exec $h $L 80 > /dev/null & done
 sleep 1
 
 sh /tmp/limits.sh >/tmp/limits.out 2>&1
@@ -129,6 +135,12 @@ probe() { # from ip port want
 probe ok1 192.168.1.1 22 open
 probe ok1 192.168.10.10 80 open
 probe ok1 192.168.1.19 80 refused-or-blocked
+# An adopted access point is approved by the registry.
+probe ap1 192.168.10.10 80 open
+probe ap1 192.168.1.1 22 open
+# The router reaches a waiting device (adopting a new access point): its reply comes back.
+got=$(python3 /src/test/approval/listen.py --connect 192.168.1.11 80)
+if [ "$got" = open ]; then echo "ok   router -> w1:80 open"; else echo "FAIL router -> w1:80: got $got, want open"; fail=1; fi
 # Waiting on an access port: DNS on the router only.
 probe w1 192.168.1.1 53 open
 probe w1 192.168.1.1 22 refused-or-blocked
