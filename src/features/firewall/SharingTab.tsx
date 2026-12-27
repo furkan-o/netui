@@ -236,7 +236,7 @@ export function SharingTab({
 
   const wanted = useMemo(() => discoveryFor(shares, share), [shares, share]);
   const outOfStep = relay && !sameDiscovery(discoveryOf(fw), wanted);
-  const needsRelay = shares.some((s) => s.enabled && s.verb !== 'all');
+  const needsRelay = shares.some((s) => s.enabled);
 
   const add = () => {
     if (!plan?.ok) return;
@@ -255,7 +255,7 @@ export function SharingTab({
         }}
       />
 
-      <Card title="Sharing between networks" flush>
+      <Card title="Sharing Between Networks" flush>
         <p class="px-5 pt-4 text-muted">
           Networks keep to themselves unless their policies say otherwise. Share one device or network with another for
           just what is needed, for example guests casting to the living room TV.

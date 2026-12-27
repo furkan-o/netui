@@ -15,6 +15,7 @@ import {
   GROUPS,
   newPassword,
   planHome,
+  defaultAssign,
   suggestGroup,
   type Assign,
   type GroupKey,
@@ -95,14 +96,19 @@ function Steps({ step }: { step: Step }) {
 function MoveCard({ m }: { m: Done['moves'][number] }) {
   return (
     <Card title={`Move to ${m.label}`}>
-      <div class="grid gap-4 sm:grid-cols-[auto_1fr]">
-        {m.ssid && m.wifi.length > 0 && <div class="text-xs text-muted">Join {m.ssid} on each of these.</div>}
-        <ul class="space-y-2 sm:col-span-2">
+      <div>
+        <ul class="space-y-2">
           {m.wifi.length > 0 && (
             <li>
-              <span class="font-medium">WiFi:</span> on {m.wifi.join(', ')}, forget your main WiFi and join{' '}
-              <span class="font-medium">{m.ssid ?? networkLabel(m.network)}</span>. The code above signs a phone in; type the
-              password on the rest.
+              <span class="font-medium">WiFi:</span> on {m.wifi.join(', ')}, forget the WiFi it uses now and join{' '}
+              {m.ssid ? (
+                <>
+                  <span class="font-medium">{m.ssid}</span> (the code above signs a phone in; type the password on the rest)
+                </>
+              ) : (
+                <>a WiFi of {networkLabel(m.network)} (none broadcasts from this router: add one under WiFi)</>
+              )}
+              .
             </li>
           )}
           {m.ports.length > 0 && (
@@ -114,12 +120,12 @@ function MoveCard({ m }: { m: Done['moves'][number] }) {
           )}
           {m.manual.length > 0 && (
             <li>
-              <span class="font-medium">By hand:</span> {m.manual.join(', ')} share a port with other devices or hang off an access
-              point. Plug them into a port set to {networkLabel(m.network)} on the{' '}
+              <span class="font-medium">By hand:</span> {m.manual.join(', ')}. Connect {m.manual.length === 1 ? 'it' : 'each'} to{' '}
+              {m.ssid ? `the ${m.ssid} WiFi or ` : ''}a port set to {m.label} (
               <Link href="/settings/ports" class="text-accent hover:underline">
                 Ports
-              </Link>{' '}
-              page.
+              </Link>
+              ): netui moves a port only when one device alone is on it.
             </li>
           )}
         </ul>
@@ -198,12 +204,12 @@ export function HomePlanPage() {
   const [chosen, setChosen] = useState<Set<GroupKey> | null>(null);
   const groups = chosen ?? new Set<GroupKey>(['smart', 'guests', ...(hasCameras ? (['cameras'] as const) : [])]);
   const [assign, setAssign] = useState<Record<string, Assign>>({});
-  const targets: Assign[] = ['family', ...GROUP_ORDER.filter((k) => groups.has(k) || existing[k])];
+  const targets: Exclude<Assign, 'stay'>[] = ['family', ...GROUP_ORDER.filter((k) => groups.has(k) || existing[k])];
   const assigned = (c: Client): Assign => {
     const a = assign[c.mac];
-    if (a && targets.includes(a)) return a;
-    const s = suggestGroup(c)!;
-    return targets.includes(s) ? s : 'family';
+    if (a && (a === 'stay' || targets.includes(a))) return a;
+    const s = defaultAssign(c, existing)!;
+    return s === 'stay' || targets.includes(s) ? s : c.network && c.network !== 'lan' ? 'stay' : 'family';
   };
 
   const wifi = useMemo(() => (wireless.data ? normalizeWifi(wireless.data) : undefined), [wireless.data]);
@@ -249,13 +255,19 @@ export function HomePlanPage() {
 
   const run = () => {
     if (!plan?.ok) return;
-    const label = (n: string) => Object.values(GROUPS).find((g) => g.name === n)?.label ?? networkLabel(n);
+    const label = (n: string) => Object.values(GROUPS).find((g) => g.name === n || existing[g.key] === n)?.label ?? networkLabel(n);
+    // A network that was already there: its WiFi as it is, for the code and the moves.
+    const own = (n: string) => wifi?.wlans.find((w) => w.enabled && w.network.includes(n) && w.ssid);
+    const networks = plan.networks.map((n) => {
+      const w = n.created ? undefined : own(n.network);
+      return { label: label(n.network), network: n.network, ssid: n.ssid ?? w?.ssid, key: n.key_ ?? (w?.key || undefined) };
+    });
     const result: Done = {
-      networks: plan.networks.map((n) => ({ label: label(n.network), network: n.network, ssid: n.ssid, key: n.key_ })),
+      networks: networks.filter((n) => plan.networks.find((p) => p.network === n.network)?.created || plan.moves.some((m) => m.network === n.network)),
       moves: plan.moves.map((m) => ({
-        label: label(m.network),
+        label: m.key === 'family' ? `Main (${networkLabel('lan')})` : label(m.network),
         network: m.network,
-        ssid: plan.networks.find((n) => n.network === m.network)?.ssid,
+        ssid: networks.find((n) => n.network === m.network)?.ssid ?? (m.network === 'lan' ? own('lan')?.ssid : undefined),
         wifi: m.wifi.map(displayName),
         ports: m.ports.map((p) => ({ name: displayName(p.client), port: p.port })),
         manual: m.manual.map(displayName),
@@ -348,6 +360,9 @@ export function HomePlanPage() {
                       value={assigned(c)}
                       onChange={(e) => setAssign({ ...assign, [c.mac]: e.currentTarget.value as Assign })}
                     >
+                      {c.network && c.network !== 'lan' && !targets.some((t) => t !== 'family' && existing[t] === c.network) && (
+                        <option value="stay">Leave on {networkLabel(c.network)}</option>
+                      )}
                       {targets.map((t) => (
                         <option key={t} value={t}>
                           {t === 'family' ? `Main (${networkLabel('lan')})` : GROUPS[t].label}
@@ -447,7 +462,8 @@ export function HomePlanPage() {
                     <li key={m.network} class="flex gap-2">
                       <IconCheckCircle size={16} class="mt-0.5 shrink-0 text-ok" />
                       <span>
-                        To {networkLabel(m.network)}: {deviceList([...m.wifi, ...m.ports.map((p) => p.client), ...m.manual])}.
+                        To {m.key === 'family' ? `your main network (${networkLabel('lan')})` : `${GROUPS[m.key].label} (${networkLabel(m.network)})`}:{' '}
+                        {deviceList([...m.wifi, ...m.ports.map((p) => p.client), ...m.manual])}.
                       </span>
                     </li>
                   ))}

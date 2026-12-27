@@ -9,7 +9,7 @@ import { normalizeSwitch, vlanOf } from './ports';
 import { normalizeApproval } from './approval';
 import { watchOn } from './blocked';
 import { discoveryOf, sharesOf } from './sharing';
-import { newPassword, planHome, suggestGroup, type HomePlanInput } from './homePlan';
+import { defaultAssign, existingGroup, newPassword, planHome, suggestGroup, type HomePlanInput } from './homePlan';
 import { normalizeWifi } from './wifi';
 import { isolationChecks, type AccessContext } from './access';
 
@@ -61,6 +61,23 @@ describe('suggestions', () => {
     expect(suggestGroup(cam)).toBe('cameras');
     expect(suggestGroup(laptop)).toBe('family');
     expect(suggestGroup(client('aa:00:00:00:00:09', 'openwrt-ap'))).toBeUndefined();
+  });
+
+  it('knows a network people already made for a group by its name', () => {
+    const network = f.uci.network();
+    network.iot = { '.name': 'iot', '.type': 'interface', '.anonymous': false, '.index': 50, proto: 'static' } as never;
+    expect(existingGroup('smart', network, {})).toBe('iot');
+    expect(existingGroup('guests', network, {})).toBeUndefined();
+    expect(existingGroup('guests', network, { iot: 'guests' })).toBe('iot');
+  });
+
+  it('leaves devices on networks people made where they are', () => {
+    expect(defaultAssign({ ...laptop, network: 'lab' } as Client, {})).toBe('stay');
+    expect(defaultAssign({ ...tv, network: 'iot' } as Client, { smart: 'iot' })).toBe('smart');
+    expect(defaultAssign(tv, {})).toBe('smart');
+    const p = planHome(input({ assign: { [laptop.mac]: 'stay' }, clients: [{ ...laptop, network: 'lab' } as Client] }));
+    if (!p.ok) throw new Error(p.error);
+    expect(p.moves).toEqual([]);
   });
 
   it('makes passwords that are easy to type', () => {

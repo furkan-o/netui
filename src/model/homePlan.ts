@@ -23,7 +23,8 @@ import { createNetworksOps, type NewNetworkDraft } from './vlans';
 import { newWlanDraft, wlanOps } from './wifi';
 
 export type GroupKey = 'guests' | 'smart' | 'cameras' | 'work';
-export type Assign = 'family' | GroupKey;
+/** 'stay': leave the device on the network it is on. */
+export type Assign = 'stay' | 'family' | GroupKey;
 
 export interface GroupInfo {
   key: GroupKey;
@@ -86,7 +87,7 @@ export const GROUPS: Record<GroupKey, GroupInfo> = {
 export const GROUP_ORDER: GroupKey[] = ['smart', 'cameras', 'guests', 'work'];
 
 /** Where a device probably belongs, from its name and maker; undefined for routers and switches. */
-export function suggestGroup(c: Client): Assign | undefined {
+export function suggestGroup(c: Client): Exclude<Assign, 'stay'> | undefined {
   switch (clientKind(c)) {
     case 'tv':
     case 'speaker':
@@ -101,11 +102,32 @@ export function suggestGroup(c: Client): Assign | undefined {
   }
 }
 
-/** A group's network that is already there: same name, or marked for that purpose on the Access Map. */
+/** Names people give these networks themselves. */
+const ALIASES: Record<GroupKey, string[]> = {
+  guests: ['guest', 'guests', 'visitors'],
+  smart: ['smarthome', 'iot', 'smart', 'things'],
+  cameras: ['cameras', 'camera', 'cctv', 'cams'],
+  work: ['work', 'office'],
+};
+
+/**
+ * The first choice for a device: on the main network, what its kind
+ * suggests; on a network of one of the groups, that group; anywhere else
+ * (a network someone made for a reason), where it is.
+ */
+export function defaultAssign(c: Client, existing: Partial<Record<GroupKey, string>>): Assign | undefined {
+  const s = suggestGroup(c);
+  if (s === undefined) return undefined;
+  if (!c.network || c.network === 'lan') return s;
+  const group = (Object.entries(existing) as [GroupKey, string][]).find(([, n]) => n === c.network)?.[0];
+  return group ?? 'stay';
+}
+
+/** A group's network that is already there: marked for that purpose on the Access Map, or by its name. */
 export function existingGroup(key: GroupKey, network: UciConfig, purposes: Record<string, Purpose>): string | undefined {
   const g = GROUPS[key];
-  if (network[g.name]?.['.type'] === 'interface') return g.name;
-  return Object.entries(purposes).find(([n, p]) => p === g.purpose && network[n]?.['.type'] === 'interface')?.[0];
+  const marked = Object.entries(purposes).find(([n, p]) => p === g.purpose && network[n]?.['.type'] === 'interface')?.[0];
+  return marked ?? ALIASES[key].find((n) => network[n]?.['.type'] === 'interface');
 }
 
 const ALPHABET = 'abcdefghjkmnpqrstuvwxyz23456789';
@@ -120,7 +142,7 @@ export interface HomePlanInput {
   create: GroupKey[];
   /** Already there: group -> network. */
   existing: Partial<Record<GroupKey, string>>;
-  /** Device MAC -> where it should be. Unlisted devices stay. */
+  /** Device MAC -> where it should be. Unlisted devices, and 'stay', stay. */
   assign: Record<string, Assign>;
   /** "Home": WiFi names become "Home Guests" and so on. */
   ssidBase: string;
@@ -227,7 +249,8 @@ export function planHome(p: HomePlanInput): HomePlan {
       internet: GROUPS[k].internet,
     };
   });
-  const netOf = (k: Assign): string | undefined => (k === 'family' ? 'lan' : (p.existing[k] ?? (p.create.includes(k) ? GROUPS[k].name : undefined)));
+  const netOf = (k: Assign): string | undefined =>
+    k === 'stay' ? undefined : k === 'family' ? 'lan' : (p.existing[k] ?? (p.create.includes(k) ? GROUPS[k].name : undefined));
 
   // Devices: WiFi ones join the WiFi; wired ones alone on a gateway port move with it.
   const moves = new Map<string, Move>();
@@ -235,8 +258,9 @@ export function planHome(p: HomePlanInput): HomePlan {
   for (const c of p.clients) {
     const to = p.assign[c.mac];
     const network = to && netOf(to);
-    if (!to || !network || c.network === network) continue;
-    const m = moves.get(network) ?? { key: to, network, wifi: [], ports: [], manual: [] };
+    // Where a device is not known (away), there is nothing to move: it joins the right WiFi when it comes back.
+    if (!to || !network || !c.network || c.network === network) continue;
+    const m = moves.get(network) ?? { key: to as Move['key'], network, wifi: [], ports: [], manual: [] };
     moves.set(network, m);
     if (c.wireless) m.wifi.push(c);
     else if (p.movePorts && c.wired?.alone && !c.wired.ap && !c.wired.mesh && p.sw.ports.some((x) => x.name === c.wired!.port && x.role !== 'wan')) {
