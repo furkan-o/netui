@@ -42,6 +42,25 @@ describe('Insights: WiFi environment', () => {
   });
 });
 
+describe('Insights: look-alike WiFi', () => {
+  it('flags an open copy of our WiFi name and lets it be marked as ours', async () => {
+    localStorage.removeItem('netui.lookAlikesMine');
+    router.overrides.push((c) =>
+      c.object === 'iwinfo' && c.method === 'scan' && (c.args as { device: string }).device === 'phy0-ap0'
+        ? { results: [{ band: 5, bssid: '0a:11:22:33:44:66', channel: 44, encryption: { enabled: false }, mhz: 5220, mode: 'Master', signal: -48, ssid: 'Home' }] }
+        : undefined,
+    );
+    renderApp('#/insights');
+    fireEvent.click(await screen.findByRole('button', { name: 'Scan' }));
+    const card = (await screen.findByRole('heading', { name: 'Look-Alike WiFi' })).closest('section')!;
+    expect(card.textContent).toMatch(/0a:11:22:33:44:66/);
+    expect(card.textContent).toMatch(/easier to join than yours/);
+    expect(within(screen.getByRole('table')).getByText('Look-alike')).toBeTruthy();
+    fireEvent.click(within(card).getByRole('button', { name: 'It’s Mine' }));
+    await vi.waitFor(() => expect(screen.queryByRole('heading', { name: 'Look-Alike WiFi' })).toBeNull());
+  });
+});
+
 describe('Insights: traffic', () => {
   it('shows connection counts from the connection table', async () => {
     renderApp('#/insights');

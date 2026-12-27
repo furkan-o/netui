@@ -817,7 +817,12 @@ gone:
 - **Topology:** who is connected where, at a glance.
 - **Insights → WiFi Environment:** how busy each WiFi channel is and which
   neighboring networks use it. Use **Scan** and follow the suggestion if
-  your channel is crowded.
+  your channel is crowded. A scan also finds **look-alike WiFi**: a network
+  nearby with the name of yours, from a radio that is not this router's or
+  one of your access points' (phones join a name they know by themselves, so
+  a copy can see what they send). An open copy is the one to worry about. If
+  it is yours after all (a repeater netui does not manage), mark it **It's
+  Mine**.
 - **Insights → Traffic:** what is using your connection right now.
 - **Insights → Usage History:** how much each device and each application
   used this month and in earlier months. Turn on **Keep history across

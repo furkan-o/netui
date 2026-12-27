@@ -1,3 +1,4 @@
+import { LookAlikesCard, useLookAlikes } from './LookAlikes';
 import { useMemo, useRef, useState } from 'preact/hooks';
 import { useSurvey, useWifiScan, useWifiState, type WifiDeviceState } from '../../api/queries';
 import type { IwinfoSurveyEntry } from '../../api/types';
@@ -74,6 +75,7 @@ function WifiEnvironment() {
     .filter((n) => !own.has(n.bssid))
     .sort((a, b) => b.signal - a.signal);
   const scanned = scan.results.filter((r) => r.at).map((r) => r.at);
+  const looks = useLookAlikes(neighbors, [...own].filter((b): b is string => !!b));
   const failed = scan.results.find((r) => r.error);
 
   if (live.isPending) return <Spinner />;
@@ -101,6 +103,7 @@ function WifiEnvironment() {
           Scan on {failed.ifname} failed: {failed.error.message}
         </Banner>
       )}
+      <LookAlikesCard found={looks.found} dismiss={looks.dismiss} />
       <div class="grid grid-cols-1 gap-4 lg:grid-cols-2">
         {radios.map((r) => (
           <RadioCard key={r.ifname} radio={r} neighbors={neighbors.filter((n) => n.band === r.band)} scanned={!!scan.results.find((s) => s.ifname === r.ifname)?.at} />
@@ -121,7 +124,7 @@ function WifiEnvironment() {
           />
         }
       >
-        <NeighborTable neighbors={neighbors.filter((n) => band === 'all' || n.band === band)} />
+        <NeighborTable neighbors={neighbors.filter((n) => band === 'all' || n.band === band)} lookAlikes={looks.found.map((l) => l.neighbor.bssid)} />
       </Card>
     </div>
   );
@@ -196,7 +199,7 @@ function OccupancyChart({ slots, current, width, band, empty }: { slots: Channel
   );
 }
 
-function NeighborTable({ neighbors }: { neighbors: Neighbor[] }) {
+function NeighborTable({ neighbors, lookAlikes = [] }: { neighbors: Neighbor[]; lookAlikes?: string[] }) {
   if (!neighbors.length) return <Empty>No scan results yet.</Empty>;
   return (
     <div class="overflow-x-auto">
@@ -220,6 +223,11 @@ function NeighborTable({ neighbors }: { neighbors: Neighbor[] }) {
                 {n.mesh && (
                   <span class="ml-2">
                     <Pill>Mesh</Pill>
+                  </span>
+                )}
+                {lookAlikes.includes(n.bssid) && (
+                  <span class="ml-2">
+                    <Pill tone="bad">Look-alike</Pill>
                   </span>
                 )}
               </td>
