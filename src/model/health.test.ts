@@ -323,3 +323,40 @@ describe('runChecks', () => {
     expect(find(input({ firewall: fw }), 'dmz')).toMatchObject({ severity: 'info', title: '192.168.1.50 is exposed to the internet (DMZ)' });
   });
 });
+
+describe('updates', () => {
+  const fw = () => structuredClone((wrxFirewall as UciGet).values);
+  const DAY = 86400;
+  const now = 1_800_000_000;
+  const run = (firmware: HealthInput['firmware']) => runChecks({ firewall: fw(), protocol: 'https:', firmware, now }).find((c) => c.id === 'updates');
+  const check = (over: Partial<NonNullable<NonNullable<HealthInput['firmware']>['check']>> = {}) => ({
+    outdated: 0,
+    verdict: 'current' as const,
+    errors: [],
+    at: now - DAY,
+    ...over,
+  });
+
+  it('is left out where netui cannot tell', () => {
+    expect(run(undefined)).toBeUndefined();
+  });
+
+  it('asks for the add-on, and for a check when the last one is old', () => {
+    expect(run({ available: false, checking: false })!.findings.map((f) => f.id)).toEqual(['updates-unchecked']);
+    expect(run({ available: true, checking: false })!.findings[0]).toMatchObject({ id: 'updates-stale', title: 'Not checked for updates yet' });
+    expect(run({ available: true, checking: false, check: check({ at: now - 40 * DAY }) })!.findings[0]!.title).toBe('Not checked for updates in 40 days');
+  });
+
+  it('warns about a newer build of the release, and passes when current', () => {
+    const f = run({ available: true, checking: false, installed: '24.10.8', check: check({ verdict: 'update', from: '24.10.8', to: '24.10.9', outdated: 12 }) })!.findings;
+    expect(f).toEqual([expect.objectContaining({ id: 'updates-release:24.10.9', severity: 'warn', title: 'OpenWrt 24.10.9 is ready to install' })]);
+    expect(f[0]!.detail).toMatch(/12 updated packages/);
+    expect(run({ available: true, checking: false, installed: '24.10.9', check: check() })!.findings).toEqual([]);
+  });
+
+  it('notes a newer release branch without guessing dates', () => {
+    const f = run({ available: true, checking: false, installed: '24.10.9', check: check(), newerRelease: '25.12.6' })!.findings;
+    expect(f).toEqual([expect.objectContaining({ id: 'updates-branch:25.12.6', severity: 'info' })]);
+    expect(f[0]!.detail).not.toMatch(/\d{4}/);
+  });
+});

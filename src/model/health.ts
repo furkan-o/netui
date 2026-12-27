@@ -4,6 +4,7 @@
 // finding's fix is a list of UCI ops that goes through the usual review and
 // apply/rollback flow.
 
+import type { FirmwareView } from './firmware';
 import type { InterfaceDump, UciConfig, UciSection } from '../api/types';
 import { HIDDEN_VALUE, bool, diffSection, list, sectionsOfType, str, type UciOp } from '../api/uci';
 import { inSubnet, isPrivateRange, parseCidr } from '../lib/ip';
@@ -51,6 +52,10 @@ export interface HealthInput {
   protocol: string;
   /** Time services procd runs (sysntpd, chronyd, ...); undefined when unknown. */
   timeServices?: string[];
+  /** The firmware check (netui.firmware status); undefined when unknown (no plugin, a viewer). */
+  firmware?: FirmwareView;
+  /** Now, Unix seconds (tests pass their own). */
+  now?: number;
 }
 
 const SEVERITY_ORDER: Record<Severity, number> = { risk: 0, warn: 1, info: 2 };
@@ -511,6 +516,64 @@ function access(input: HealthInput): Check {
 }
 
 // ---------------------------------------------------------------------------
+// Updates. OpenWrt fixes security problems in point releases (24.10.x) and
+// package updates; owut (the Firmware Updates add-on) asks the build server
+// what is newer. Only what that check found is said here: no dates are
+// guessed for how long a release keeps getting fixes.
+
+const STALE_DAYS = 30;
+
+function updates(fw: FirmwareView | undefined, now: number): Check {
+  const findings: Finding[] = [];
+  const link = { href: '/settings/system', label: 'Open Firmware' };
+  if (fw && !fw.available) {
+    findings.push({
+      id: 'updates-unchecked',
+      severity: 'info',
+      title: 'Updates are not checked',
+      detail: 'OpenWrt fixes security problems in new builds. With the Firmware Updates add-on, netui checks for them and installs them keeping your settings.',
+      link,
+    });
+  } else if (fw?.available) {
+    const c = fw.check;
+    const days = c ? Math.floor((now - c.at) / 86400) : undefined;
+    if (!c || days === undefined || days > STALE_DAYS) {
+      findings.push({
+        id: 'updates-stale',
+        severity: 'info',
+        title: c ? `Not checked for updates in ${days} days` : 'Not checked for updates yet',
+        detail: 'Check now: a new build of your release brings the security fixes since yours.',
+        link,
+      });
+    } else if (c.verdict === 'update' && c.to && c.to !== fw.installed) {
+      findings.push({
+        id: `updates-release:${c.to}`,
+        severity: 'warn',
+        title: `OpenWrt ${c.to} is ready to install`,
+        detail: `You run ${fw.installed ?? 'an older build'}. A newer build of your release brings its security fixes${c.outdated ? ` and ${c.outdated} updated packages` : ''}; your settings and add-ons stay.`,
+        link,
+      });
+    } else if (c.verdict === 'update' && c.outdated > 0) {
+      findings.push({
+        id: `updates-packages:${c.outdated}`,
+        severity: 'warn',
+        title: `${c.outdated} updated packages are waiting`,
+        detail: 'A new build of the release you run has newer packages, which may include security fixes; your settings and add-ons stay.',
+        link,
+      });
+    }
+    if (fw.newerRelease) {
+      findings.push({
+        id: `updates-branch:${fw.newerRelease}`,
+        severity: 'info',
+        title: `OpenWrt ${fw.newerRelease} is out`,
+        detail: `Your release still gets fixes for a while, but older releases stop getting them some months after a new one. Plan the move to ${fw.newerRelease} when it suits you.`,
+        link,
+      });
+    }
+  }
+  return { id: 'updates', label: 'The router is up to date', findings };
+}
 
 export function runChecks(input: HealthInput): Check[] {
   const { firewall: fw, network, ifaces } = input;
@@ -524,6 +587,7 @@ export function runChecks(input: HealthInput): Check[] {
     dmz(fw),
     offload(fw, input.sqm),
     time(input.system, input.timeServices),
+    ...(input.firmware ? [updates(input.firmware, input.now ?? Math.floor(Date.now() / 1000))] : []),
   ];
   for (const c of checks) c.findings.sort((a, b) => SEVERITY_ORDER[a.severity] - SEVERITY_ORDER[b.severity]);
   return checks;

@@ -580,7 +580,11 @@ The defaults are safe: leave them unless you know why you want a change.
 anything open to the internet, WiFi without a password or with an old or
 easily guessed one, WPS, a guest network that can reach your other devices,
 automatic port forwarding (UPnP) without secure mode, a DMZ, Smart Queues or
-speed limits that hardware offloading skips, and a clock that is never set.
+speed limits that hardware offloading skips, a clock that is never set, and
+whether the router is up to date: a newer build of your OpenWrt release
+waiting (security fixes come that way), no check for a month, or a newer
+release out (with the Firmware Updates add-on; netui does not guess how long
+a release keeps getting fixes).
 It also looks for a router service (sign-in pages, ssh, DNS) opened to the
 internet by a rule meant for every network, or by a port forward that ends on
 the router itself. Each finding says why it matters; most have a button that
