@@ -11,6 +11,7 @@ import { networkLabel, type Subnet } from '../../model/network';
 import { zoneOfNetwork } from '../../model/policy';
 import { ClientIcon } from '../../components/ClientIcon';
 import { IconBlock } from '../../components/icons';
+import { Can, CanRow, More } from '../../components/Reach';
 import { Button, Card, Empty, ToggleRow } from '../../components/ui';
 import { PLAN } from './shared';
 
@@ -33,24 +34,34 @@ export function ApprovalTab({ fw, subnets, clients }: { fw: UciConfig; subnets: 
   return (
     <div class="space-y-4">
       <Card title="New Devices Wait for Approval">
-        <p class="text-muted">
-          On the networks you switch on here, a device the router has never seen has to wait until you approve it. Every
-          device netui knows at the moment you switch it on is approved, so nothing stops working. Good for your main network;
-          leave it off where guests come and go.
-        </p>
-        <dl class="mt-3 grid gap-x-4 gap-y-1.5 sm:grid-cols-[auto_1fr]">
-          <dt class="font-medium">A waiting device gets</dt>
-          <dd class="text-muted">an address and name lookups, so it shows up here.</dd>
-          <dt class="font-medium">It does not get</dt>
-          <dd class="text-muted">the internet, your other networks, or the router’s settings.</dd>
-          <dt class="font-medium">On the same network</dt>
-          <dd class="text-muted">
-            the router keeps it from devices it passes traffic for: between WiFi and cable, and between different WiFi names or
-            bands. It cannot stop what never passes through it: devices on the same WiFi name and band, behind the same access
-            point, switch or repeater, and on most routers two devices on the router’s own cable ports.
-          </dd>
-        </dl>
-        <div class="mt-2 divide-y divide-line">
+        <p class="text-muted">A device the router has never seen waits until you approve it. Everything it knows now is approved.</p>
+        <div class="mt-3 space-y-2">
+          <CanRow label="While it waits">
+            <Can ok>An address</Can>
+            <Can ok>Name lookups</Can>
+            <Can ok={false}>Internet</Can>
+            <Can ok={false}>Your other networks</Can>
+            <Can ok={false}>Router settings</Can>
+            <Can ok="partly" title="Kept from devices the router passes traffic for; see the details">
+              Devices on the same network
+            </Can>
+          </CanRow>
+          <More label="What it cannot stop">
+            <p>
+              On the same network the router keeps a waiting device from devices it passes traffic for: between WiFi and cable,
+              and between different WiFi names or bands. It cannot stop what never passes through it: devices on the same WiFi
+              name and band, behind the same access point, switch or repeater, and on most routers two devices on the router’s
+              own cable ports.
+            </p>
+            <p>
+              A phone that changes its private WiFi address counts as new. Some repeaters hide the devices behind them: those
+              are never held. A device can copy the hardware address of an approved one: this is a gate, not a lock; your WiFi
+              password stays the lock.
+            </p>
+            <p>Approve from a device that is already approved: a waiting device cannot open netui.</p>
+          </More>
+        </div>
+        <div class="mt-3 divide-y divide-line border-t border-line">
           {local.map((s) => {
             const on = approval.networks.includes(s.network);
             const count = clients.filter((c) => c.network === s.network).length;
@@ -58,7 +69,7 @@ export function ApprovalTab({ fw, subnets, clients }: { fw: UciConfig; subnets: 
               <ToggleRow
                 key={s.network}
                 label={networkLabel(s.network)}
-                hint={on ? `New devices wait. ${count} device${count === 1 ? '' : 's'} known here.` : `${count} device${count === 1 ? '' : 's'} known here.`}
+                hint={`${count} device${count === 1 ? '' : 's'}${on ? ' · new ones wait' : ''}`}
                 checked={on}
                 disabled={readOnly || apply.busy}
                 onChange={(v) =>
@@ -78,21 +89,14 @@ export function ApprovalTab({ fw, subnets, clients }: { fw: UciConfig; subnets: 
         </div>
         {approval.networks.length > 0 && (
           <p class="mt-2 text-xs text-muted">
-            Approved so far: {approval.macs.size} devices (the ones netui knew when you switched it on and the ones you approved
-            since; your access points always are).
+            <span class="font-medium text-fg tabular-nums">{approval.macs.size}</span> approved so far
           </p>
         )}
-        <p class="mt-2 text-xs text-muted">
-          Approve from a device that is already approved: a waiting device cannot open netui. A phone that changes its private
-          WiFi address (after forgetting your WiFi, or by itself every so often) counts as new. Some repeaters hide the devices
-          behind them: those are never held. A device can copy the hardware address of an approved one, so this is a gate, not
-          a lock; your WiFi password stays the lock.
-        </p>
       </Card>
 
       <Card title="Waiting" flush>
         {waiting.length === 0 ? (
-          <Empty>{approval.networks.length ? 'No device is waiting.' : 'Switch it on for a network to see new devices here.'}</Empty>
+          <Empty>{approval.networks.length ? 'No device is waiting.' : 'Off for every network.'}</Empty>
         ) : (
           <>
             <ul class="divide-y divide-line">
@@ -118,10 +122,7 @@ export function ApprovalTab({ fw, subnets, clients }: { fw: UciConfig; subnets: 
                 </li>
               ))}
             </ul>
-            <p class="border-t border-line px-5 py-3 text-xs text-muted">
-              Approve only what you recognize (did someone just bring a new phone or gadget?). Not sure? Block does no harm: you
-              can unblock it under Blocked Devices.
-            </p>
+            <p class="border-t border-line px-5 py-2.5 text-xs text-muted">Not sure what it is? Block does no harm: you can unblock it later.</p>
             {waiting.length > 1 && !readOnly && (
               <div class="flex justify-end border-t border-line px-5 py-3">
                 <Button disabled={apply.busy} onClick={() => void apply.start(approveOps(fw, waiting), plan)}>

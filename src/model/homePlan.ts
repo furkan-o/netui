@@ -32,7 +32,11 @@ export interface GroupInfo {
   /** Network (and firewall zone) name. */
   name: string;
   label: string;
+  /** What goes in it, in two or three words. */
+  tagline: string;
   description: string;
+  /** The one thing to know before choosing it, where there is one. */
+  warn?: string;
   /** The Access Map's check for it. */
   purpose: Purpose;
   internet: boolean;
@@ -46,6 +50,7 @@ export const GROUPS: Record<GroupKey, GroupInfo> = {
   guests: {
     key: 'guests',
     name: 'guests',
+    tagline: 'Visitors',
     label: 'Guests',
     description: 'Visitors get the internet and nothing else: not your devices. Guests on the same WiFi band are kept from each other too.',
     purpose: 'guests',
@@ -56,6 +61,7 @@ export const GROUPS: Record<GroupKey, GroupInfo> = {
   smart: {
     key: 'smart',
     name: 'smarthome',
+    tagline: 'TVs, speakers, plugs',
     label: 'Smart Home',
     description:
       'TVs, speakers, plugs and other gadgets. They get the internet and your own devices can control them, but they cannot start anything with your devices. A gadget that has to reach one of your devices itself (a TV playing from a computer at home) needs a share for that afterwards.',
@@ -67,6 +73,8 @@ export const GROUPS: Record<GroupKey, GroupInfo> = {
   cameras: {
     key: 'cameras',
     name: 'cameras',
+    tagline: 'Cameras you watch at home',
+    warn: 'Not for cameras that work through a phone app: those need the internet.',
     label: 'Cameras',
     description:
       'For cameras you watch at home, or that a recorder at home fetches video from: you can reach them, they cannot reach the internet or your devices. A camera or doorbell that works through its maker’s phone app needs the internet and stops working here: put those in Smart Home.',
@@ -78,6 +86,7 @@ export const GROUPS: Record<GroupKey, GroupInfo> = {
   work: {
     key: 'work',
     name: 'work',
+    tagline: 'A work computer',
     label: 'Work',
     description: 'A work computer gets the internet, kept apart from everything at home in both directions.',
     purpose: 'work',

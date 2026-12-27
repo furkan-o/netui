@@ -31,7 +31,7 @@ async function card() {
 describe('Blocked attempts', () => {
   it('explains counting and turns it on through the review', async () => {
     const c = await card();
-    expect(c.textContent).toMatch(/keep a list of the connections it refuses/);
+    expect(c.textContent).toMatch(/which device tried to reach something it may not/);
     fireEvent.click(within(c).getByRole('button', { name: 'Start Counting' }));
     await applyReviewed();
     expect(router.configs.firewall!.netui_watch).toMatchObject({ '.type': 'netui_watch', enabled: '1' });
@@ -46,10 +46,11 @@ describe('Blocked attempts', () => {
         : undefined,
     );
     const c = await card();
-    await waitFor(() => expect(c.textContent).toMatch(/tried to reach/));
+    // Drawn as a blocked arrow from the laptop to the router, labeled with what it tried.
+    await waitFor(() => expect(within(c).getByRole('link', { name: 'Open laptop' })).toBeTruthy());
     expect(c.textContent).toMatch(/This router/);
-    expect(c.textContent).toMatch(/SSH · last 2 h ago/);
-    expect(c.textContent).toMatch(/7×/);
+    expect(c.textContent).toMatch(/SSH/);
+    expect(c.textContent).toMatch(/7× · 2 h ago/);
     expect(within(c).getByRole('button', { name: 'Stop Counting' })).toBeTruthy();
   });
 

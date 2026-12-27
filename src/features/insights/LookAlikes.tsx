@@ -6,7 +6,8 @@ import { lookAlikes, type LookAlike } from '../../model/lookalike';
 import type { Neighbor } from '../../model/rf';
 import { BAND_LABEL, normalizeWifi } from '../../model/wifi';
 import { IconWarning } from '../../components/icons';
-import { Button, Card } from '../../components/ui';
+import { More } from '../../components/Reach';
+import { Button, Card, Pill } from '../../components/ui';
 
 // Look-alike WiFi after a scan (model/lookalike.ts). Your access points'
 // radios count as yours: asked for only when a neighbor uses one of your
@@ -82,29 +83,33 @@ export function LookAlikesCard({
   }
   return (
     <Card title="Look-Alike WiFi" icon={<IconWarning size={15} />} flush>
-      <p class="px-5 pt-3 text-muted">
-        Another radio nearby uses the name of your WiFi. Often that is a neighbor who picked the same name, or a repeater or
-        access point of yours that netui does not manage. A phone does not join a copy that has no password, or another
-        password, by itself, though a person might pick it by hand; a copy that uses your password can be joined without
-        anyone noticing. If it is yours, mark it. If it is not and it stays, change your WiFi name (and password, if you gave
-        it out). netui checks each time you scan.
-      </p>
-      {unread > 0 && (
-        <p class="px-5 pt-2 text-xs text-muted">
-          {unread === 1 ? 'One of your access points' : `${unread} of your access points`} could not be asked for its radios
-          just now: a copy listed here may be one of them.
-        </p>
-      )}
+      <div class="px-5 pt-3">
+        <p class="text-muted">Another radio nearby uses the name of your WiFi. Yours? Mark it. Not yours? Do not join it.</p>
+        <More class="mt-1" label="What this means">
+          <p>
+            Often it is a neighbor who picked the same name, or a repeater or access point of yours that netui does not manage. A
+            phone does not join a copy that has no password, or another password, by itself, though a person might pick it by
+            hand; a copy that uses your password can be joined without anyone noticing.
+          </p>
+          <p>If it is not yours and it stays, change your WiFi name (and password, if you gave it out). netui checks each time you scan.</p>
+          {unread > 0 && (
+            <p>
+              {unread === 1 ? 'One of your access points' : `${unread} of your access points`} could not be asked for its radios just
+              now: a copy listed here may be one of them.
+            </p>
+          )}
+        </More>
+      </div>
       <ul class="mt-2 divide-y divide-line border-t border-line">
         {found.map((l) => (
           <li key={l.neighbor.bssid} class="flex flex-wrap items-center gap-3 px-5 py-2.5">
             <span class="min-w-0 flex-1">
               <span class="font-medium">{l.ssid}</span>{' '}
               <span class="font-mono text-xs text-muted">{l.neighbor.bssid}</span>
-              <span class={`block text-xs ${l.weaker ? 'text-warn' : 'text-muted'}`}>
-                {BAND_LABEL[l.neighbor.band]}, channel {l.neighbor.channel}, {l.neighbor.signal} dBm,{' '}
-                {l.neighbor.security === 'Open' ? 'no password' : l.neighbor.security}
-                {l.weaker && '. Do not join this one: what you send over it can be read.'}
+              <span class="mt-1 flex flex-wrap items-center gap-1.5">
+                <Pill>{BAND_LABEL[l.neighbor.band]} · channel {l.neighbor.channel}</Pill>
+                <Pill>{l.neighbor.signal} dBm</Pill>
+                <Pill tone={l.weaker ? 'warn' : 'neutral'}>{l.neighbor.security === 'Open' ? 'No password' : l.neighbor.security}</Pill>
               </span>
             </span>
             {!getSession()?.readOnly && <Button onClick={() => dismiss(l.neighbor.bssid)}>This Is Mine</Button>}

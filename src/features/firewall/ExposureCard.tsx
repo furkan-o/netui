@@ -4,7 +4,8 @@ import type { Path, Place } from '../../model/access';
 import type { ExposureItem } from '../../model/exposure';
 import { normalizeUpnp } from '../../model/upnp';
 import { upnpPermissions } from '../../model/upnpPerm';
-import { IconGlobe } from '../../components/icons';
+import { IconGlobe, IconNetwork, IconRouter, IconServer } from '../../components/icons';
+import { More } from '../../components/Reach';
 import { Card, Empty, Pill } from '../../components/ui';
 
 // "Open to the Internet": everything the internet can reach, from the Access
@@ -16,6 +17,10 @@ function closeAt(p: Path): { label: string; tab?: 'forwards' | 'rules'; href?: s
   if (p.forwards.some((f) => !f.upnp)) out.push({ label: 'Close a port forward under Port Forwarding', tab: 'forwards' });
   if (p.forwards.some((f) => f.upnp)) out.push({ label: 'Opened by the device itself: see UPnP', href: '/settings/internet' });
   return out.length ? out : [{ label: 'Change it under Traffic Rules', tab: 'rules' }];
+}
+
+function icon(i: ExposureItem) {
+  return i.place.kind === 'router' ? <IconRouter size={16} /> : i.place.kind === 'device' ? <IconServer size={16} /> : <IconNetwork size={16} />;
 }
 
 export function ExposureCard({
@@ -35,16 +40,20 @@ export function ExposureCard({
 
   return (
     <Card title="Open to the Internet" icon={<IconGlobe size={15} />} flush>
-      <p class="px-5 pt-3 text-muted">
-        Everything on any of your networks that the internet can start a connection to. Read from the firewall’s settings and
-        the ports devices opened for themselves; it is not a test from outside. Click a line to see that device on the map.
-      </p>
-      {behindNat && (
-        <p class="px-5 pt-3 text-xs text-muted">
-          This router's internet address is shared or behind another router: what is listed here reaches only as far as that
-          router lets it.
-        </p>
-      )}
+      <div class="px-5 pt-3">
+        <More label="How this list is made">
+          <p>
+            Everything on any of your networks that the internet can start a connection to, read from the firewall’s settings and
+            the ports devices opened for themselves. It is not a test from outside.
+          </p>
+          {behindNat && (
+            <p>
+              This router’s internet address is shared or behind another router: what is listed here reaches only as far as that
+              router lets it.
+            </p>
+          )}
+        </More>
+      </div>
       {items.length === 0 ? (
         <Empty>Nothing on your network can be reached from the internet. Replies to what your devices ask for still get back.</Empty>
       ) : (
@@ -52,9 +61,12 @@ export function ExposureCard({
           {items.map((i) => (
             <li key={i.title + i.what} class="pb-2">
               <button type="button" class="flex w-full items-start gap-3 px-5 pt-2.5 pb-1 text-left hover:bg-hover" onClick={() => onFocus(i.place)}>
+                <span class="mt-0.5 shrink-0 text-muted">{icon(i)}</span>
                 <span class="min-w-0 flex-1">
                   <span class="font-medium">{i.title}</span> <span class="text-xs text-muted">{i.what}</span>
-                  <span class="block text-xs text-muted">{i.path.why[0]?.text}</span>
+                  <span class="block truncate text-xs text-muted" title={i.path.why[0]?.text}>
+                    {i.path.why[0]?.text}
+                  </span>
                 </span>
                 <span class="flex shrink-0 flex-wrap justify-end gap-1">
                   {i.path.risky.map((r) => (

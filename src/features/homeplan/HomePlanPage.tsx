@@ -8,7 +8,6 @@ import { useApply } from '../../api/useApply';
 import type { Purpose } from '../../model/access';
 import { displayName, type Client } from '../../model/clients';
 import {
-  deviceList,
   existingGroup,
   GROUP_ORDER,
   GROUPS,
@@ -16,7 +15,6 @@ import {
   planHome,
   defaultAssign,
   groupSsid,
-  isCamera,
   suggestGroup,
   type Assign,
   type GroupKey,
@@ -28,10 +26,11 @@ import { editView } from '../../model/ports';
 import { syncDiscoveryOps } from '../../model/sharing';
 import { normalizeWifi, wifiQrPayload } from '../../model/wifi';
 import { ClientIcon } from '../../components/ClientIcon';
-import { IconCheckCircle } from '../../components/icons';
+import { IconCamera, IconCheckCircle, IconEthernet, IconLaptop, IconNetwork, IconPeople, IconQr, IconSystem, IconTv, IconWifi } from '../../components/icons';
+import { Can, CanRow, More } from '../../components/Reach';
 import { QrCode } from '../../components/QrCode';
 import { AddonMissing } from '../../components/InstallAddon';
-import { Banner, Button, Card, Field, Page, Spinner, ToggleRow, cx } from '../../components/ui';
+import { Banner, Button, Card, Field, Page, Pill, Spinner, Toggle, ToggleRow, cx } from '../../components/ui';
 
 // "Split up my network": groups, devices, WiFi, review, then moving the
 // devices (model/homePlan.ts).
@@ -58,11 +57,14 @@ function loadPurposes(): Record<string, Purpose> {
 }
 
 /** What the last plan asked of the devices, kept while the page reloads after the change. */
+/** How a device gets to its group: by joining its WiFi, with its port, by hand, or later. */
+type How = 'wifi' | 'port' | 'manual' | 'away';
+
 interface Done {
   /** The main network reaches a group now, and the discovery relay was not installed. */
   needsRelay?: boolean;
   networks: { label: string; network: string; ssid?: string; key?: string }[];
-  moves: { label: string; network: string; ssid?: string; wifi: string[]; ports: { name: string; port: string }[]; manual: string[]; away?: string[] }[];
+  moves: { label: string; network: string; ssid?: string; items: { mac: string; name: string; how: How; port?: string }[] }[];
 }
 
 function loadDone(): Done | null {
@@ -98,124 +100,150 @@ function Steps({ step }: { step: Step }) {
   );
 }
 
-function MoveCard({ m }: { m: Done['moves'][number] }) {
+const GROUP_ICON: Record<GroupKey | 'family', (p: { size?: number }) => preact.JSX.Element> = {
+  family: IconLaptop,
+  smart: IconTv,
+  cameras: IconCamera,
+  guests: IconPeople,
+  work: IconSystem,
+};
+
+/** What a group lets through, as marks. */
+function GroupFacts({ k }: { k: GroupKey }) {
+  const g = GROUPS[k];
   return (
-    <Card title={`Move to ${m.label}`}>
-      <ul class="space-y-3">
-        {m.wifi.length > 0 && (
-          <li>
-            <span class="font-medium">On WiFi: {m.wifi.join(', ')}.</span>{' '}
-            {m.ssid ? (
-              <>
-                On each one, open its WiFi settings, choose <span class="font-medium">{m.ssid}</span> and type that WiFi’s password
-                (shown above; a phone can scan the square code instead). If it keeps going back to the old WiFi, tell it to forget
-                the old one.
-              </>
-            ) : (
-              <>
-                {m.label} has no WiFi from this router yet. Add one under{' '}
-                <Link href="/settings/wifi" class="text-accent hover:underline">
-                  WiFi
-                </Link>
-                , then join it on each device.
-              </>
-            )}
-          </li>
+    <CanRow>
+      <Can ok={g.internet}>Internet</Can>
+      <Can ok={g.familyReaches}>You reach it</Can>
+      <Can ok={false}>It reaches you</Can>
+      {g.isolateClients && <Can ok={false}>Guests see each other</Can>}
+    </CanRow>
+  );
+}
+
+/** One group after setup: its WiFi to scan, and its devices ticking off as they arrive. */
+function GroupCard({ n, m, clients }: { n?: Done['networks'][number]; m?: Done['moves'][number]; clients: Client[] }) {
+  const label = m?.label ?? n!.label;
+  const network = m?.network ?? n!.network;
+  const ssid = n?.ssid ?? m?.ssid;
+  const items = m?.items ?? [];
+  // Ticked by the router itself: a device counts once it shows up on its new network.
+  const there = (mac: string) => clients.find((c) => c.mac === mac)?.network === network;
+  const done = items.filter((i) => there(i.mac)).length;
+  return (
+    <Card
+      title={items.length ? `Move to ${label}` : label}
+      actions={
+        items.length > 0 && (
+          <span class="text-xs text-muted tabular-nums">
+            {done} of {items.length} there
+          </span>
+        )
+      }
+      flush
+    >
+      <div class="flex flex-wrap items-stretch">
+        {n?.ssid && n.key && (
+          <div class="flex items-center gap-4 border-line px-5 py-4 md:border-r">
+            <QrCode value={wifiQrPayload({ ssid: n.ssid, security: 'sae-mixed', key: n.key, hidden: false })} size={112} label={`Join ${n.ssid}`} />
+            <div class="min-w-0">
+              <div class="flex items-center gap-1.5 font-medium break-all">
+                <IconWifi size={14} class="shrink-0 text-muted" /> {n.ssid}
+              </div>
+              <div class="mt-1 font-mono text-xs break-all">{n.key}</div>
+              <div class="mt-2 inline-flex items-center gap-1.5 text-xs text-muted">
+                <IconQr size={13} /> Scan to join
+              </div>
+            </div>
+          </div>
         )}
-        {m.ports.length > 0 && (
-          <li>
-            <span class="font-medium">On a cable: {m.ports.map((p) => `${p.name} (router port ${p.port})`).join(', ')}.</span> Their
-            ports belong to {m.label} now. Pull each cable out and push it back in, so the device asks for its new address.
-          </li>
-        )}
-        {m.manual.length > 0 && (
-          <li>
-            <span class="font-medium">On a cable, not moved: {m.manual.join(', ')}.</span>{' '}
-            {m.manual.length === 1 ? 'It shares' : 'They share'} a router port with other devices (through a switch or another
-            box), so netui left the port alone. Plug {m.manual.length === 1 ? 'it' : 'each'} into a router port of its own, then
-            set that port to {m.label} under{' '}
-            <Link href="/settings/ports" class="text-accent hover:underline">
-              Ports
-            </Link>
-            {m.ssid ? `, or join ${m.ssid} if it has WiFi` : ''}.
-          </li>
-        )}
-        {!!m.away?.length && (
-          <li>
-            <span class="font-medium">Not here right now: {m.away.join(', ')}.</span>{' '}
-            {m.ssid
-              ? `When ${m.away.length === 1 ? 'it is' : 'they are'} back, join ${m.ssid} on ${m.away.length === 1 ? 'it' : 'each'}, the same way.`
-              : `When ${m.away.length === 1 ? 'it is' : 'they are'} back, connect ${m.away.length === 1 ? 'it' : 'them'} to ${m.label}.`}
-          </li>
-        )}
-      </ul>
+        <ul class="min-w-0 flex-1 divide-y divide-line">
+          {items.length === 0 && <li class="px-5 py-4 text-xs text-muted">No devices to move.</li>}
+          {items.map((i) => (
+            <li key={i.mac} class="flex flex-wrap items-center gap-3 px-5 py-2.5">
+              {there(i.mac) ? (
+                <IconCheckCircle size={18} class="shrink-0 text-ok" aria-label="Moved" />
+              ) : (
+                <span class="size-[18px] shrink-0 rounded-full border-2 border-line" aria-label="Not moved yet" />
+              )}
+              <span class={cx('min-w-0 flex-1 truncate font-medium', there(i.mac) && 'text-muted')}>{i.name}</span>
+              {!there(i.mac) && (
+                <span class="inline-flex items-center gap-1.5 rounded-full border border-line px-2.5 py-1 text-xs">
+                  {i.how === 'wifi' || (i.how === 'away' && ssid) ? <IconWifi size={13} /> : <IconEthernet size={13} />}
+                  {i.how === 'wifi' ? (
+                    ssid ? `Join “${ssid}”` : `Join a WiFi of ${label}`
+                  ) : i.how === 'port' ? (
+                    `Replug its cable (router port ${i.port})`
+                  ) : i.how === 'away' ? (
+                    ssid ? `Not here now · later join “${ssid}”` : 'Not here now'
+                  ) : (
+                    <>
+                      Give it a router port of its own, set to {label} under{' '}
+                      <Link href="/settings/ports" class="text-accent hover:underline">
+                        Ports
+                      </Link>
+                    </>
+                  )}
+                </span>
+              )}
+            </li>
+          ))}
+        </ul>
+      </div>
     </Card>
   );
 }
 
 function DoneView({ done, relay, sync, onFinish }: { done: Done; relay: boolean; sync?: () => void; onFinish: () => void }) {
-  const moving = done.moves.some((m) => m.wifi.length || m.ports.length || m.manual.length || m.away?.length);
+  const { clients } = useClients();
+  const moving = done.moves.some((m) => m.items.length);
   return (
     <div class="space-y-4">
       <Banner tone="ok" role="status">
-        {moving
-          ? 'Your networks are ready. One thing is left, and only you can do it: move the devices. Until a device joins its new network, it stays where it was and nothing changes for it.'
-          : 'Your networks are ready.'}
+        {moving ? 'Your networks are ready. Now move each device: it stays where it was until it joins its new network.' : 'Your networks are ready.'}
       </Banner>
       {done.needsRelay && !relay && (
         <Card title="Casting and Finding Gadgets">
-          <AddonMissing addon="discovery">
-            Apps look for TVs, speakers and printers only on their own network, so your phone will not find a TV once it is in
-            another group. The Discovery Relay add-on passes their names on. Install it, and this page offers the last step.
-          </AddonMissing>
+          <AddonMissing addon="discovery">Your phone will not find a TV in another group until the Discovery Relay is installed.</AddonMissing>
         </Card>
       )}
       {relay && sync && (
         <Card title="Casting and Finding Gadgets">
           <div class="flex flex-wrap items-center gap-4">
-            <p class="min-w-0 flex-1 text-muted">
-              The Discovery Relay is installed but does not pass names between your new groups yet. One more change switches
-              that on, so your phone finds TVs and speakers in the other groups.
-            </p>
+            <p class="min-w-0 flex-1 text-muted">The Discovery Relay is installed. One more change switches it on for your new groups.</p>
             <Button variant="primary" onClick={sync}>
               Let Apps Find Them
             </Button>
           </div>
         </Card>
       )}
+      {/* Groups with devices to move first; then WiFi that is new but has nothing to move yet. */}
+      {done.moves
+        .filter((m) => m.items.length)
+        .map((m) => (
+          <GroupCard key={m.network} m={m} n={done.networks.find((n) => n.network === m.network)} clients={clients} />
+        ))}
       <div class="grid gap-4 lg:grid-cols-2">
         {done.networks
-          .filter((n) => n.ssid && n.key)
+          .filter((n) => n.ssid && n.key && !done.moves.some((m) => m.network === n.network && m.items.length))
           .map((n) => (
-            <Card key={n.network} title={`${n.label} WiFi`}>
-              <div class="flex flex-wrap items-center gap-4">
-                <QrCode value={wifiQrPayload({ ssid: n.ssid!, security: 'sae-mixed', key: n.key!, hidden: false })} size={144} label={`Join ${n.ssid}`} />
-                <div class="min-w-0">
-                  <div class="text-xs text-muted">WiFi name</div>
-                  <div class="font-medium break-all">{n.ssid}</div>
-                  <div class="mt-2 text-xs text-muted">Password</div>
-                  <div class="font-mono break-all">{n.key}</div>
-                  <div class="mt-2 text-xs text-muted">Point a phone’s camera at the code to join.</div>
-                </div>
-              </div>
-            </Card>
+            <GroupCard key={n.network} n={n} clients={clients} />
           ))}
       </div>
-      {done.moves.map((m) => (
-        <MoveCard key={m.network} m={m} />
-      ))}
-      <p class="text-xs text-muted">
-        The WiFi names and passwords are also under{' '}
-        <Link href="/settings/wifi" class="text-accent hover:underline">
-          WiFi
-        </Link>
-        . To go back to how it was, open{' '}
-        <Link href="/settings/history" class="text-accent hover:underline">
-          Change History
-        </Link>{' '}
-        and undo this change.
-      </p>
+      <More label="How to move a device">
+        <p>
+          On WiFi: open the device’s WiFi settings, choose the new WiFi and type its password (a phone can scan the code). If it
+          keeps going back to the old WiFi, tell it to forget the old one.
+        </p>
+        <p>On a cable: once its port belongs to the group, pull the cable out and push it back in, so it asks for a new address.</p>
+        <p>
+          The names and passwords are also under WiFi. To go back to how it was, undo this change under Change History.
+        </p>
+      </More>
       <div class="flex flex-wrap justify-end gap-2">
+        <Link href="/settings/history" class="inline-flex h-8 items-center rounded-md border border-line bg-surface px-3 font-medium hover:bg-hover">
+          Change History
+        </Link>
         <Link href="/settings/security/access" class="inline-flex h-8 items-center rounded-md border border-line bg-surface px-3 font-medium hover:bg-hover">
           See Who Can Reach What
         </Link>
@@ -270,6 +298,11 @@ export function HomePlanPage() {
     return defaultAssign(c, existing, targets)!;
   };
 
+  // The board: one column per place a device can end up in.
+  const columns: { key: Assign; label: string; devices: Client[] }[] = [
+    ...targets.map((t) => ({ key: t as Assign, label: t === 'family' ? `Main (${networkLabel('lan')})` : GROUPS[t].label, devices: devices.filter((c) => assigned(c) === t) })),
+    { key: 'stay' as Assign, label: 'Left Where They Are', devices: devices.filter((c) => assigned(c) === 'stay') },
+  ].filter((c) => c.key !== 'stay' || c.devices.length);
   const wifi = useMemo(() => (wireless.data ? normalizeWifi(wireless.data) : undefined), [wireless.data]);
   const mainSsid = wifi?.wlans.find((w) => w.network.includes('lan'))?.ssid;
   const [ssidBase, setSsidBase] = useState<string | null>(null);
@@ -346,10 +379,12 @@ export function HomePlanPage() {
         label: m.key === 'family' ? `Main (${networkLabel('lan')})` : label(m.network),
         network: m.network,
         ssid: networks.find((n) => n.network === m.network)?.ssid ?? (m.network === 'lan' ? wlanOf('lan')?.ssid : undefined),
-        wifi: m.wifi.map(displayName),
-        ports: m.ports.map((p) => ({ name: displayName(p.client), port: p.port })),
-        manual: m.manual.map(displayName),
-        away: m.away.map(displayName),
+        items: [
+          ...m.wifi.map((c) => ({ mac: c.mac, name: displayName(c), how: 'wifi' as const })),
+          ...m.ports.map((x) => ({ mac: x.client.mac, name: displayName(x.client), how: 'port' as const, port: x.port })),
+          ...m.manual.map((c) => ({ mac: c.mac, name: displayName(c), how: 'manual' as const })),
+          ...m.away.map((c) => ({ mac: c.mac, name: displayName(c), how: 'away' as const })),
+        ],
       })),
     };
     if (!plan.ops.length) {
@@ -412,32 +447,53 @@ export function HomePlanPage() {
           {step === 'groups' && (
             <Card title="Which Groups Do You Want?">
               <p class="text-muted">
-                Your own phones and computers stay where they are, on your main network ({networkLabel('lan')}). Each group you
-                switch on gets a network and a WiFi of its own, walled off the way its description says. Nothing changes until the
-                last step.
+                Your own phones and computers stay on your main network ({networkLabel('lan')}). Each group gets a network and WiFi of
+                its own.
               </p>
-              <div class="mt-3 divide-y divide-line">
-                {GROUP_ORDER.map((k) => (
-                  <ToggleRow
-                    key={k}
-                    label={GROUPS[k].label}
-                    hint={
-                      existing[k]
-                        ? `You already have this: your ${networkLabel(existing[k]!)} network. netui uses it as ${GROUPS[k].label}${GROUPS[k].familyReaches ? ' and makes sure your main network can reach it' : ' as it is'}.`
-                        : GROUPS[k].description
-                    }
-                    checked={groups.has(k) || !!existing[k]}
-                    disabled={!!existing[k]}
-                    onChange={(v) => {
-                      const next = new Set(groups);
-                      if (v) next.add(k);
-                      else next.delete(k);
-                      setChosen(next);
-                    }}
-                  />
-                ))}
+              <div class="mt-3 grid gap-3 md:grid-cols-2">
+                {GROUP_ORDER.map((k) => {
+                  const Icon = GROUP_ICON[k];
+                  const on = groups.has(k) || !!existing[k];
+                  return (
+                    <div key={k} class={cx('rounded-lg border p-4', on ? 'border-accent/50 bg-subtle' : 'border-line')}>
+                      <div class="flex items-center gap-3">
+                        <span class="grid size-9 shrink-0 place-items-center rounded-md bg-surface text-muted ring-1 ring-line">
+                          <Icon size={18} />
+                        </span>
+                        <span class="min-w-0 flex-1">
+                          <span class="block font-semibold">{GROUPS[k].label}</span>
+                          <span class="block truncate text-xs text-muted">{GROUPS[k].tagline}</span>
+                        </span>
+                        <Toggle
+                          label={GROUPS[k].label}
+                          checked={on}
+                          disabled={!!existing[k]}
+                          onChange={(v) => {
+                            const next = new Set(groups);
+                            if (v) next.add(k);
+                            else next.delete(k);
+                            setChosen(next);
+                          }}
+                        />
+                      </div>
+                      <div class="mt-3">
+                        <GroupFacts k={k} />
+                      </div>
+                      {existing[k] && (
+                        <p class="mt-2 text-xs text-muted">
+                          <Pill>Yours already</Pill> your {networkLabel(existing[k]!)} network
+                        </p>
+                      )}
+                      {GROUPS[k].warn && <p class="mt-2 text-xs text-warn">{GROUPS[k].warn}</p>}
+                      <More class="mt-2">
+                        <p>{GROUPS[k].description}</p>
+                        {existing[k] && GROUPS[k].familyReaches && <p>netui uses your network as it is and makes sure your main network can reach it.</p>}
+                      </More>
+                    </div>
+                  );
+                })}
               </div>
-              <div class="mt-3 flex justify-end">
+              <div class="mt-4 flex justify-end">
                 <Button variant="primary" disabled={targets.length < 2} onClick={() => setStep('devices')}>
                   Next
                 </Button>
@@ -446,53 +502,70 @@ export function HomePlanPage() {
           )}
 
           {step === 'devices' && (
-            <Card title="Where Does Each Device Go?" flush>
-              <p class="px-5 pt-4 text-muted">
-                netui guessed from each device’s name and maker. Change any that are wrong: you know your devices better. Nothing
-                moves yet; the last page tells you how to move each one.
-              </p>
-              <ul class="mt-3 divide-y divide-line border-t border-line">
-                {devices.map((c) => {
-                  const to = assigned(c);
-                  const note =
-                    to === 'cameras'
-                      ? 'No internet there: a camera that needs its maker’s app will stop working.'
-                      : isCamera(c) && targets.includes('cameras')
-                        ? 'A camera. Only watched at home, or recording to a box at home? Then Cameras keeps it off the internet.'
-                        : c.via && to !== 'stay' && netOf(to) !== c.network
-                        ? `Connected through ${c.via.name}: it moves only when that box moves, or when it joins another WiFi itself.`
-                        : undefined;
+            <Card title="Where Does Each Device Go?">
+              <p class="text-muted">A guess from each device’s name and maker. Change any that are wrong. Nothing moves yet.</p>
+              <div class="mt-3 grid items-start gap-3 md:grid-cols-2 xl:grid-cols-3">
+                {columns.map((col) => {
+                  const Icon = col.key === 'stay' ? IconNetwork : GROUP_ICON[col.key];
                   return (
-                    <li key={c.mac} class="flex min-h-12 items-center gap-3 px-5 py-2">
-                      <ClientIcon c={c} />
-                      <span class="min-w-0 flex-1">
-                        <span class="block truncate font-medium">{displayName(c)}</span>
-                        <span class="block text-xs text-muted">
-                          {c.wireless ? 'On WiFi' : c.wired ? `On a cable (port ${c.wired.port})` : 'Away right now'}
-                          {c.network ? ` · now on ${networkLabel(c.network)}` : ''}
+                    <section key={col.key} class="rounded-lg border border-line" aria-label={col.label}>
+                      <h3 class="flex items-center gap-2 border-b border-line px-3 py-2 text-sm font-semibold">
+                        <span class="text-muted">
+                          <Icon size={15} />
                         </span>
-                        {note && <span class="block text-xs text-warn">{note}</span>}
-                      </span>
-                      <select
-                        class="input w-44"
-                        aria-label={`Group for ${displayName(c)}`}
-                        value={to}
-                        onChange={(e) => setAssign({ ...assign, [c.mac]: e.currentTarget.value as Assign })}
-                      >
-                        {c.network && c.network !== 'lan' && !targets.some((t) => t !== 'family' && existing[t] === c.network) && (
-                          <option value="stay">Leave on {networkLabel(c.network)}</option>
-                        )}
-                        {targets.map((t) => (
-                          <option key={t} value={t}>
-                            {t === 'family' ? `Main (${networkLabel('lan')})` : GROUPS[t].label}
-                          </option>
-                        ))}
-                      </select>
-                    </li>
+                        <span class="min-w-0 flex-1 truncate">{col.label}</span>
+                        <span class="text-xs font-normal text-muted tabular-nums">{col.devices.length}</span>
+                      </h3>
+                      {col.key === 'cameras' && <p class="border-b border-line px-3 py-2 text-xs text-warn">No internet here: only for cameras watched at home.</p>}
+                      {col.devices.length === 0 ? (
+                        <p class="px-3 py-3 text-xs text-muted">Nothing yet</p>
+                      ) : (
+                        <ul class="divide-y divide-line">
+                          {col.devices.map((c) => {
+                            const to = assigned(c);
+                            const moves = to !== 'stay' && !!c.network && netOf(to) !== c.network;
+                            return (
+                              <li key={c.mac} class="px-3 py-2">
+                                <div class="flex items-center gap-2">
+                                  <ClientIcon c={c} />
+                                  <span class="min-w-0 flex-1 truncate" title={c.network ? `Now on ${networkLabel(c.network)}` : 'Away right now'}>
+                                    {displayName(c)}
+                                  </span>
+                                  <span class="shrink-0 text-muted" title={c.wireless ? 'On WiFi' : c.wired ? `On a cable (port ${c.wired.port})` : 'Away right now'}>
+                                    {c.wireless ? <IconWifi size={13} /> : c.wired ? <IconEthernet size={13} /> : <span class="text-[10px]">away</span>}
+                                  </span>
+                                  <select
+                                    class="input h-7 w-32 shrink-0 py-0 text-xs"
+                                    aria-label={`Group for ${displayName(c)}`}
+                                    value={to}
+                                    onChange={(e) => setAssign({ ...assign, [c.mac]: e.currentTarget.value as Assign })}
+                                  >
+                                    {c.network && c.network !== 'lan' && !targets.some((t) => t !== 'family' && existing[t] === c.network) && (
+                                      <option value="stay">Leave on {networkLabel(c.network)}</option>
+                                    )}
+                                    {targets.map((t) => (
+                                      <option key={t} value={t}>
+                                        {t === 'family' ? `Main (${networkLabel('lan')})` : GROUPS[t].label}
+                                      </option>
+                                    ))}
+                                  </select>
+                                </div>
+                                {moves && (
+                                  <div class="mt-1 flex flex-wrap items-center gap-1.5 pl-6 text-[11px]">
+                                    <Pill tone="accent">Moves from {networkLabel(c.network!)}</Pill>
+                                    {c.via && <span class="text-muted">Behind {c.via.name}: moves with it</span>}
+                                  </div>
+                                )}
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      )}
+                    </section>
                   );
                 })}
-              </ul>
-              <div class="flex justify-between border-t border-line px-5 py-3">
+              </div>
+              <div class="mt-4 flex justify-between">
                 <Button onClick={() => setStep('groups')}>Back</Button>
                 <Button variant="primary" onClick={() => setStep('wifi')}>
                   Next
@@ -507,24 +580,24 @@ export function HomePlanPage() {
                 <Card title="WiFi for the New Groups">
                   {radios.length > 0 ? (
                     <>
-                      <Field
-                        label="WiFi names start with"
-                        stacked
-                        hint={`The new WiFi will be called: ${create.map((k) => `“${groupSsid(base, GROUPS[k].label)}”`).join(', ')}.`}
-                      >
+                      <Field label="WiFi names start with" stacked>
                         {(id) => <input id={id} class="input" value={base} onInput={(e) => setSsidBase(e.currentTarget.value)} />}
                       </Field>
-                      {create.map((k) => (
-                        <Field key={k} label={`${GROUPS[k].label} WiFi password`} stacked>
-                          {(id) => (
-                            <input id={id} class="input font-mono" value={keys[k] ?? ''} onInput={(e) => setKeys({ ...keys, [k]: e.currentTarget.value })} />
-                          )}
-                        </Field>
-                      ))}
-                      <p class="text-xs text-muted">
-                        The passwords were made up for you; change them if you like (8 characters or more). You get them again on the
-                        last page, each with a code a phone can scan.
-                      </p>
+                      <div class="mt-1 grid gap-3 md:grid-cols-2">
+                        {create.map((k) => (
+                          <div key={k} class="rounded-lg border border-line p-3">
+                            <div class="flex items-center gap-2 font-medium">
+                              <IconWifi size={15} class="text-muted" /> {groupSsid(base, GROUPS[k].label)}
+                            </div>
+                            <Field label={`${GROUPS[k].label} WiFi password`} stacked>
+                              {(id) => (
+                                <input id={id} class="input font-mono" value={keys[k] ?? ''} onInput={(e) => setKeys({ ...keys, [k]: e.currentTarget.value })} />
+                              )}
+                            </Field>
+                          </div>
+                        ))}
+                      </div>
+                      <p class="mt-2 text-xs text-muted">Passwords made up for you. You get them again at the end, with a code to scan.</p>
                     </>
                   ) : (
                     <p class="text-muted">This router has no WiFi: the new networks reach access points and the cable ports you give them.</p>
@@ -534,12 +607,14 @@ export function HomePlanPage() {
 
               {reaches && packages && !relay && (
                 <Card title="Casting and Finding Gadgets">
-                  <AddonMissing addon="discovery">
-                    Apps look for TVs, speakers and printers only on their own network. Once a TV is in another group, your phone can
-                    still reach it but will not find it, unless the Discovery Relay add-on (0.4 MB) passes its name on. Install it
-                    now so casting keeps working. It covers what most phones and computers use; a few TVs and streaming boxes are
-                    found another way and may still need their address typed in.
-                  </AddonMissing>
+                  <AddonMissing addon="discovery">Keep casting from your phone working once the TV is in another group (0.4 MB).</AddonMissing>
+                  <More class="mt-1">
+                    <p>
+                      Apps look for TVs, speakers and printers only on their own network. The Discovery Relay passes their names on.
+                      It covers what most phones and computers use; a few TVs and streaming boxes are found another way and may
+                      still need their address typed in.
+                    </p>
+                  </More>
                 </Card>
               )}
 
@@ -548,23 +623,18 @@ export function HomePlanPage() {
                   {portMoves.length > 0 && (
                     <ToggleRow
                       label="Move wired devices with their cable port"
-                      hint={`${portMoves.map((x) => `${displayName(x.client)} (router port ${x.port}) goes to ${groupLabel(x.to)}`).join('; ')}. Afterwards pull each cable out and push it back in. Anything else plugged into the same port through a switch moves along.`}
+                      hint={portMoves.map((x) => `${displayName(x.client)}: port ${x.port} → ${x.to === 'family' ? networkLabel('lan') : GROUPS[x.to].label}`).join(' · ')}
                       checked={movePorts}
                       onChange={setMovePorts}
                     />
                   )}
                   <ToggleRow
                     label="New devices wait for approval"
-                    hint={`A device that joins ${networkLabel('lan')} for the first time gets no internet until you approve it (from a device that is already approved). Every device netui knows now is approved.`}
+                    hint={`On ${networkLabel('lan')}: no internet for a new device until you approve it.`}
                     checked={approval}
                     onChange={setApproval}
                   />
-                  <ToggleRow
-                    label="Count blocked attempts"
-                    hint="Keeps a list of which device tried to reach something it may not, for the last week. You find it on the Access Map."
-                    checked={counting}
-                    onChange={setCounting}
-                  />
+                  <ToggleRow label="Count blocked attempts" hint="See which device tried what it may not." checked={counting} onChange={setCounting} />
                 </div>
                 <div class="mt-3 flex justify-between">
                   <Button onClick={() => setStep('devices')}>Back</Button>
@@ -583,97 +653,69 @@ export function HomePlanPage() {
                   {plan.error}
                 </Banner>
               ) : (
-                <div class="space-y-4">
-                  {plan.networks.some((n) => n.created) && (
-                    <div>
-                      <h3 class="text-sm font-semibold">New Networks</h3>
-                      <ul class="mt-1 space-y-2">
-                        {plan.networks
-                          .filter((n) => n.created)
-                          .map((n) => (
-                            <li key={n.network} class="flex gap-2">
-                              <IconCheckCircle size={16} class="mt-0.5 shrink-0 text-ok" />
-                              <span>
-                                <span class="font-medium">{GROUPS[n.key].label}</span>
-                                {n.ssid ? `, with the WiFi “${n.ssid}”` : ''}. {GROUPS[n.key].description}
-                                <span class="block text-xs text-muted">
-                                  Addresses {n.address?.replace(/\.\d+$/, '.x')}, VLAN {n.vid}
-                                </span>
-                              </span>
-                            </li>
-                          ))}
-                      </ul>
-                    </div>
-                  )}
-                  {plan.moves.length > 0 && (
-                    <div>
-                      <h3 class="text-sm font-semibold">Devices You Will Move Afterwards</h3>
-                      <ul class="mt-1 space-y-2">
-                        {plan.moves.map((m) => (
-                          <li key={m.network} class="flex gap-2">
-                            <IconCheckCircle size={16} class="mt-0.5 shrink-0 text-ok" />
-                            <span>
-                              To {m.key === 'family' ? `your main network (${networkLabel('lan')})` : `${GROUPS[m.key].label}${existing[m.key] ? ` (your ${networkLabel(m.network)} network)` : ''}`}:{' '}
-                              {deviceList([...m.wifi, ...m.ports.map((p) => p.client), ...m.manual, ...m.away])}.
+                <>
+                  <div class="grid items-start gap-3 md:grid-cols-2 xl:grid-cols-3">
+                    {[{ key: 'family' as const, network: 'lan', created: false, ssid: undefined as string | undefined }, ...plan.networks.map((n) => ({ key: n.key, network: n.network, created: n.created, ssid: n.ssid }))].map((n) => {
+                      const Icon = GROUP_ICON[n.key];
+                      const move = plan.moves.find((m) => m.network === n.network);
+                      const incoming = move ? [...move.wifi, ...move.ports.map((x) => x.client), ...move.manual, ...move.away] : [];
+                      const staying = clients.filter((c) => c.network === n.network && !plan.moves.some((m) => m.network !== n.network && [...m.wifi, ...m.ports.map((x) => x.client), ...m.manual, ...m.away].includes(c))).length;
+                      return (
+                        <section key={n.network} class="rounded-lg border border-line" aria-label={n.key === 'family' ? 'Main' : GROUPS[n.key].label}>
+                          <h3 class="flex items-center gap-2 border-b border-line px-3 py-2 text-sm font-semibold">
+                            <span class="text-muted">
+                              <Icon size={15} />
                             </span>
-                          </li>
-                        ))}
-                      </ul>
-                      <p class="mt-1 text-xs text-muted">
-                        Devices do not move by themselves: the next page says what to do with each one. Until then they stay where
-                        they are and keep working.
-                      </p>
-                    </div>
-                  )}
-                  <div>
-                    <h3 class="text-sm font-semibold">Also</h3>
-                    <ul class="mt-1 space-y-2">
-                      {plan.reached.length > 0 && (
-                        <li class="flex gap-2">
-                          <IconCheckCircle size={16} class="mt-0.5 shrink-0 text-ok" />
-                          <span>
-                            Devices on your main network can reach {plan.reached.map((k) => GROUPS[k].label).join(' and ')}, so you can
-                            control and watch them; not the other way around. You can change that under Sharing.
-                          </span>
-                        </li>
-                      )}
-                      {aps.length > 0 && create.length > 0 && (
-                        <li class="flex gap-2">
-                          <IconCheckCircle size={16} class="mt-0.5 shrink-0 text-ok" />
-                          Your access points get the new networks and their WiFi too, right after the change.
-                        </li>
-                      )}
-                      {reaches && (
-                        <li class="flex gap-2">
-                          <IconCheckCircle size={16} class={cx('mt-0.5 shrink-0', relay ? 'text-ok' : 'text-warn')} />
-                          <span>
-                            {relay
-                              ? 'The discovery relay passes the names of TVs, speakers and printers on to your main network, so apps find them.'
-                              : 'The discovery relay is not installed: apps on your main network will not find TVs and speakers in the other groups by themselves. You can install it on the previous step, or later under Sharing.'}
-                          </span>
-                        </li>
-                      )}
-                      {approval && (
-                        <li class="flex gap-2">
-                          <IconCheckCircle size={16} class="mt-0.5 shrink-0 text-ok" />
-                          New devices on {networkLabel('lan')} wait for your approval.
-                        </li>
-                      )}
-                      {counting && (
-                        <li class="flex gap-2">
-                          <IconCheckCircle size={16} class="mt-0.5 shrink-0 text-ok" />
-                          Blocked attempts are counted.
-                        </li>
-                      )}
-                    </ul>
+                            <span class="min-w-0 flex-1 truncate">{n.key === 'family' ? `Main (${networkLabel('lan')})` : GROUPS[n.key].label}</span>
+                            {n.created ? <Pill tone="accent">New</Pill> : n.key !== 'family' ? <Pill>Yours already</Pill> : null}
+                          </h3>
+                          <div class="space-y-2 px-3 py-2.5">
+                            {n.key !== 'family' && <GroupFacts k={n.key} />}
+                            {n.ssid && (
+                              <div class="flex items-center gap-1.5 text-xs">
+                                <IconWifi size={13} class="text-muted" /> {n.ssid}
+                              </div>
+                            )}
+                            <div class="flex flex-wrap items-center gap-1.5">
+                              {incoming.map((c) => (
+                                <span key={c.mac} class="inline-flex items-center gap-1.5 rounded-full border border-accent/50 px-2 py-0.5 text-xs" title="You move this one afterwards">
+                                  <ClientIcon c={c} size={13} /> {displayName(c)}
+                                </span>
+                              ))}
+                              {staying > 0 && <span class="text-xs text-muted">{incoming.length ? '+ ' : ''}{staying} already here</span>}
+                              {!incoming.length && !staying && <span class="text-xs text-muted">No devices yet</span>}
+                            </div>
+                          </div>
+                        </section>
+                      );
+                    })}
                   </div>
-                </div>
+                  <div class="mt-3">
+                  <CanRow label="Also">
+                    {plan.reached.map((k) => (
+                      <Can key={k} ok>
+                        Main reaches {GROUPS[k].label}
+                      </Can>
+                    ))}
+                    {reaches && (
+                      <Can ok={relay ? true : 'partly'} title={relay ? undefined : 'The Discovery Relay is not installed: install it on the previous step or under Sharing'}>
+                        {relay ? 'Apps find gadgets' : 'Apps will not find gadgets yet'}
+                      </Can>
+                    )}
+                    {approval && <Can ok>New devices wait</Can>}
+                    {counting && <Can ok>Blocked attempts counted</Can>}
+                    {aps.length > 0 && create.length > 0 && <Can ok>Access points follow</Can>}
+                  </CanRow>
+                  </div>
+                  {plan.moves.length > 0 && (
+                    <p class="mt-3 text-xs text-muted">
+                      <span class="rounded-full border border-accent/50 px-1.5 py-0.5">Outlined</span> devices are the ones you move afterwards;
+                      until then they keep working where they are.
+                    </p>
+                  )}
+                </>
               )}
-              <p class="mt-4 text-xs text-muted">
-                Next you see every setting that changes, and nothing happens until you confirm there. WiFi then restarts once: every
-                device drops off for about half a minute and comes back. If this page cannot reach the router afterwards, the router
-                puts everything back by itself. Later you can undo it under Change History.
-              </p>
+              <p class="mt-3 text-xs text-muted">WiFi restarts once (about half a minute). You can undo it under Change History.</p>
               <div class="mt-3 flex justify-between">
                 <Button onClick={() => setStep('wifi')}>Back</Button>
                 <Button variant="primary" disabled={!plan.ok || apply.busy || (!plan.ops.length && !plan.moves.length)} onClick={run}>

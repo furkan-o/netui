@@ -30,8 +30,10 @@ describe('Split up my network', () => {
     // Cameras is never switched on for you (it takes the internet away); the recording's IoT network counts as Smart Home.
     await waitFor(() => expect(within(groups).getByRole('switch', { name: 'Smart Home' })).toHaveProperty('checked', true));
     expect(within(groups).getByRole('switch', { name: 'Cameras' })).toHaveProperty('checked', false);
-    expect(groups.textContent).toMatch(/You already have this: your IoT network/);
-    expect(groups.textContent).toMatch(/needs the internet and stops working here/);
+    expect(groups.textContent).toMatch(/Yours already your IoT network/);
+    // What each group lets through is drawn as marks; the one thing to know about Cameras stays in words.
+    expect(groups.textContent).toMatch(/CamerasCameras you watch at homeNo: InternetYes: You reach itNo: It reaches you/);
+    expect(groups.textContent).toMatch(/Not for cameras that work through a phone app/);
     fireEvent.click(within(groups).getByRole('switch', { name: 'Cameras' }));
     fireEvent.click(within(groups).getByRole('switch', { name: 'Guests' }));
     fireEvent.click(within(groups).getByRole('button', { name: 'Next' }));
@@ -41,9 +43,14 @@ describe('Split up my network', () => {
     // A camera stays with the gadgets until its owner says it needs no internet; its row says so.
     const camera = within(devices).getByRole('combobox', { name: 'Group for doorbell-camera' }) as HTMLSelectElement;
     expect(camera.value).toBe('smart');
-    expect(devices.textContent).toMatch(/A camera\. Only watched at home/);
+    // The one thing to know about Cameras is said once, on its column.
+    expect(within(devices).getByRole('region', { name: 'Cameras' }).textContent).toMatch(/No internet here: only for cameras watched at home/);
+    // The board has a column per group; the TV sits under Smart Home, marked as moving from the LAN.
+    const smart = within(devices).getByRole('region', { name: 'Smart Home' });
+    expect(smart.textContent).toMatch(/living-room-tv/);
+    expect(smart.textContent).toMatch(/Moves from LAN/);
     pick(devices, 'Group for doorbell-camera', 'cameras');
-    expect(devices.textContent).toMatch(/No internet there: a camera that needs its maker’s app will stop working/);
+    expect(within(devices).getByRole('region', { name: 'Cameras' }).textContent).toMatch(/doorbell-camera/);
     fireEvent.click(within(devices).getByRole('button', { name: 'Next' }));
 
     const extras = (await screen.findByRole('heading', { name: 'Extras' })).closest('section')!;
@@ -55,13 +62,18 @@ describe('Split up my network', () => {
 
     const review = (await screen.findByRole('heading', { name: 'Review' })).closest('section')!;
     // The recording's IoT network is the smart home already: the TV moves there.
-    expect(review.textContent).not.toMatch(/Smart Home: a new network/);
-    expect(review.textContent).toMatch(/Cameras\. For cameras you watch at home/);
-    expect(review.textContent).toMatch(/The discovery relay is not installed/);
-    expect(review.textContent).not.toMatch(/Guests, with the WiFi/);
-    expect(review.textContent).toMatch(/To Smart Home \(your IoT network\): living-room-tv/);
-    // Devices someone put on IoT stay there unless moved by hand.
-    expect(review.textContent).not.toMatch(/To your main network/);
+    // The review is a picture of the result: a card per network, with what moves in.
+    expect(within(review).getByRole('region', { name: 'Cameras' }).textContent).toMatch(/New/);
+    expect(within(review).getByRole('region', { name: 'Cameras' }).textContent).toMatch(/doorbell-camera/);
+    const home = within(review).getByRole('region', { name: 'Smart Home' });
+    expect(home.textContent).toMatch(/Yours already/);
+    expect(home.textContent).toMatch(/living-room-tv/);
+    expect(within(review).queryByRole('region', { name: 'Guests' })).toBeNull();
+    // Devices someone put on IoT stay there unless moved by hand: nothing moves into Main.
+    expect(within(review).getByRole('region', { name: 'Main' }).textContent).not.toMatch(/netui-client-phone/);
+    expect(review.textContent).toMatch(/Partly: Apps will not find gadgets yet/);
+    // (The recording's LAN reaches IoT already; the new Cameras network gets its way in.)
+    expect(review.textContent).toMatch(/Yes: Main reaches Cameras/);
     fireEvent.click(within(review).getByRole('button', { name: 'Set It Up' }));
     await applyReviewed();
 
@@ -70,7 +82,11 @@ describe('Split up my network', () => {
     expect(router.configs.network!.guest).toBeUndefined();
     expect(router.configs.firewall!.netui_watch).toBeDefined();
     // Then: how to move the devices, and the Access Map knows what each network is for.
-    expect(await screen.findByText(/only you can do it: move the devices/)).toBeTruthy();
+    expect(await screen.findByText(/Now move each device/)).toBeTruthy();
+    // A checklist per group: nothing has moved yet.
+    const list = (await screen.findByRole('heading', { name: 'Move to Smart Home' })).closest('section')!;
+    expect(list.textContent).toMatch(/0 of 1 there/);
+    expect(within(list).getByLabelText('Not moved yet')).toBeTruthy();
     // Casting was left without its helper: the page says so, with the install.
     expect(screen.getByRole('heading', { name: 'Casting and Finding Gadgets' })).toBeTruthy();
     expect(JSON.parse(localStorage.getItem('netui.networkPurposes')!)).toMatchObject({ cameras: 'local' });

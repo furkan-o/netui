@@ -23,9 +23,11 @@ import {
   type ShareContext,
   type ShareVerb,
 } from '../../model/sharing';
-import { IconBlock, IconCheckCircle, IconTrash } from '../../components/icons';
+import { ClientIcon } from '../../components/ClientIcon';
+import { IconNetwork, IconTrash } from '../../components/icons';
+import { End, More, ReachLine } from '../../components/Reach';
 import { AddonMissing } from '../../components/InstallAddon';
-import { Banner, Button, Card, Empty, Field, Pill, cx } from '../../components/ui';
+import { Banner, Button, Card, Empty, Field } from '../../components/ui';
 import { PLAN } from './shared';
 
 // Plain-language sharing between networks: "can this reach that?" (answered
@@ -173,54 +175,59 @@ function ReachCheck({
         ? path.why.slice(1)
         : path.why;
 
+  const sentence = path ? lead(path, partyLabel(src!, share), partyLabel(dest!, share), { from: netOf(src), to: netOf(dest) }) : '';
+  const kind = !path ? 'none' : answer?.tone === 'ok' ? (path.level === 'same' ? 'same' : 'all') : path.level === 'some' ? 'some' : path.level === 'unknown' ? 'unknown' : 'none';
+
   return (
     <Card title="Can this reach that?">
-      <p class="text-muted">
-        Pick two devices or networks to see whether the first can connect to the second, and why. The answer is read from the
-        firewall’s settings; it is not a live test.
-      </p>
-      <div class="mt-2 grid gap-x-4 sm:grid-cols-2">
+      <div class="grid gap-x-4 sm:grid-cols-2">
         <PartySelect label="From" value={from} onChange={setFrom} options={options} />
         <PartySelect label="To" value={to} onChange={setTo} options={options} />
       </div>
       {path && answer && (
-        <div
-          role="status"
-          class={cx('mt-3 rounded-xl border px-4 py-3', answer.tone === 'ok' ? 'border-ok' : answer.tone === 'bad' ? 'border-line' : 'border-line')}
-        >
-          <div class="flex items-start gap-3">
-            <span class={cx('mt-0.5', answer.tone === 'ok' ? 'text-ok' : answer.tone === 'bad' ? 'text-muted' : 'text-warn')}>
-              {answer.tone === 'ok' ? <IconCheckCircle size={18} /> : <IconBlock size={18} />}
-            </span>
-            <div class="min-w-0 flex-1">
-              <p>
-                <Pill tone={answer.tone === 'bad' ? 'neutral' : answer.tone}>{answer.label}</Pill>{' '}
-                <span class="ml-1">{lead(path, partyLabel(src!, share), partyLabel(dest!, share), { from: netOf(src), to: netOf(dest) })}</span>
-              </p>
-              {reasons.length > 0 && (
-                <ul class="mt-2 list-disc space-y-1 pl-5 text-muted">
-                  {reasons.slice(0, 4).map((w) => (
-                    <li key={w.text}>{w.text}</li>
-                  ))}
-                </ul>
-              )}
-              {fixable && !getSession()?.readOnly && (
-                <>
-                  <p class="mt-3 text-xs text-muted">Want it to? Share just what is needed:</p>
-                  <div class="mt-1.5 flex flex-wrap gap-2">
-                    {VERB_ORDER.map((v) => (
-                      <Button key={v} onClick={() => onFix(src!, dest!, v)}>
-                        Let {partyLabel(src!, share)} {VERBS[v].phrase.replace(/ (to|on)$/, '')}
-                      </Button>
-                    ))}
-                  </div>
-                </>
-              )}
+        <div role="status" class="mt-3 rounded-lg border border-line bg-subtle px-4 py-3">
+          <span class="sr-only">
+            {answer.label}. {sentence}
+          </span>
+          <ReachLine
+            from={<PartyEnd p={src!} share={share} />}
+            to={<PartyEnd p={dest!} share={share} />}
+            kind={kind}
+            label={answer.tone === 'ok' ? answer.label : path.level === 'some' ? `Only ${path.label}` : path.held ? 'Not now' : answer.label}
+          />
+          <More label="Why" class="mt-2">
+            <p>{sentence}</p>
+            {reasons.slice(0, 4).map((w) => (
+              <p key={w.text}>{w.text}</p>
+            ))}
+            <p>Read from the firewall’s settings; not a live test.</p>
+          </More>
+          {fixable && !getSession()?.readOnly && (
+            <div class="mt-3 flex flex-wrap items-center gap-2">
+              <span class="text-xs text-muted">Share:</span>
+              {VERB_ORDER.map((v) => (
+                <Button key={v} aria-label={`Let ${partyLabel(src!, share)} ${VERBS[v].phrase.replace(/ (to|on)$/, '')}`} onClick={() => onFix(src!, dest!, v)}>
+                  {VERBS[v].short}
+                </Button>
+              ))}
             </div>
-          </div>
+          )}
         </div>
       )}
     </Card>
+  );
+}
+
+/** A device or network as one end of a line. */
+function PartyEnd({ p, share }: { p: Party; share: ShareContext }) {
+  const c = p.kind === 'device' ? share.clients.find((x) => x.mac === p.mac || (!!p.ip && (x.reservation?.ip === p.ip || x.ip === p.ip))) : undefined;
+  const network = partyNetwork(p, share);
+  return (
+    <End
+      icon={c ? <ClientIcon c={c} size={15} /> : <IconNetwork size={15} />}
+      title={partyLabel(p, share)}
+      sub={p.kind === 'network' ? 'Every device' : network ? networkLabel(network) : undefined}
+    />
   );
 }
 
@@ -294,19 +301,27 @@ export function SharingTab({
       />
 
       <Card title="Sharing Between Networks" flush>
-        <p class="px-5 pt-4 text-muted">
-          Networks keep to themselves unless their policies say otherwise. A share lets one device or network connect to
-          another for just what is needed, for example guests casting to the living room TV. It works one way: the other side
-          can answer, but cannot start anything itself.
-        </p>
+        <div class="px-5 pt-4">
+          <p class="text-muted">Let one device or network use something on another, and nothing more.</p>
+          <More class="mt-1">
+            <p>
+              Networks keep to themselves unless their policies say otherwise. A share works one way: the other side can answer,
+              but cannot start anything itself.
+            </p>
+          </More>
+        </div>
         {packages.data && !relay && needsRelay && !readOnly && (
           <div class="px-5 pt-3">
             <AddonMissing addon="discovery">
-              Sharing lets devices connect, but apps look for TVs, speakers and printers only on their own network. The
-              Discovery Relay add-on passes those names on, so they show up in apps. Every network that takes part in a share
-              sees the names, in both directions; who can connect is still decided by the firewall. A few TVs and streaming
-              boxes are found another way and may still need their address typed in.
+              Shared, but apps will not find it by name yet: that takes the Discovery Relay add-on.
             </AddonMissing>
+            <More class="mt-1">
+              <p>
+                Apps look for TVs, speakers and printers only on their own network. The relay passes those names on. Every network
+                that takes part in a share sees the names, in both directions; who can connect is still decided by the firewall.
+                A few TVs and streaming boxes are found another way and may still need their address typed in.
+              </p>
+            </More>
           </div>
         )}
         {outOfStep && (
@@ -332,15 +347,15 @@ export function SharingTab({
         ) : (
           <ul class="mt-3 divide-y divide-line border-t border-line">
             {shares.map((s) => (
-              <li key={s.section} class="flex min-h-12 items-center gap-3 px-5 py-2">
-                <span class="min-w-0 flex-1">
-                  <Sentence text={`${partyLabel(s.src, share)} can ${VERBS[s.verb].phrase} ${partyLabel(s.dest, share)}`} />
-                  {!s.enabled && (
-                    <span class="ml-2">
-                      <Pill>Off</Pill>
-                    </span>
-                  )}
-                </span>
+              <li key={s.section} class="flex min-h-12 flex-wrap items-center gap-3 px-5 py-2">
+                <span class="sr-only">{`${partyLabel(s.src, share)} can ${VERBS[s.verb].phrase} ${partyLabel(s.dest, share)}`}</span>
+                <ReachLine
+                  class="min-w-0 flex-1"
+                  from={<PartyEnd p={s.src} share={share} />}
+                  to={<PartyEnd p={s.dest} share={share} />}
+                  kind={s.enabled ? (s.verb === 'all' || s.verb === 'cast' ? 'all' : 'some') : 'none'}
+                  label={s.enabled ? VERBS[s.verb].short : 'Off'}
+                />
                 {!readOnly && (
                   <Button
                     aria-label={`Stop sharing: ${s.name}`}
@@ -378,7 +393,9 @@ export function SharingTab({
               </Field>
               <PartySelect label="What" value={draft.dest} onChange={(v) => setDraft({ ...draft, dest: v })} options={options} />
             </div>
-            <p class="text-xs text-muted">{VERBS[draft.verb].hint}</p>
+            <More label={`What “${VERBS[draft.verb].short}” opens`}>
+              <p>{VERBS[draft.verb].hint}</p>
+            </More>
 
             {plan && (
               <div class="mt-3 space-y-2">

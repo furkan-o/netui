@@ -28,6 +28,8 @@ export interface VerbInfo {
   phrase: string;
   /** For a list of what is allowed: "casting and streaming". */
   noun: string;
+  /** On an arrow or a button: "Cast". */
+  short: string;
   hint: string;
   proto?: string;
   ports?: string[];
@@ -46,12 +48,14 @@ export const VERBS: Record<ShareVerb, VerbInfo> = {
   cast: {
     phrase: 'cast and stream to',
     noun: 'casting and streaming',
+    short: 'Cast',
     hint: 'Play video or music from a phone or computer on a TV or speaker. Casting needs many kinds of connection, so this opens all of them to that device, like “reach everything”. Apps that play from the internet work; showing photos or videos stored on the phone may not, because the TV then has to connect back.',
     services: CAST,
   },
   print: {
     phrase: 'print and scan on',
     noun: 'printing and scanning',
+    short: 'Print',
     hint: 'Print and scan from an app or computer. Ink levels, and scanning started at the printer’s own buttons, may not work.',
     proto: 'tcp',
     ports: ['80', '443', '515', '631', '9100'],
@@ -60,6 +64,7 @@ export const VERBS: Record<ShareVerb, VerbInfo> = {
   files: {
     phrase: 'open shared folders on',
     noun: 'shared folders',
+    short: 'Folders',
     hint: 'Open shared folders on a computer or storage box. If it does not show up by itself, type its address in the file manager.',
     proto: 'tcp',
     ports: ['139', '445', '548'],
@@ -68,6 +73,7 @@ export const VERBS: Record<ShareVerb, VerbInfo> = {
   all: {
     phrase: 'reach everything on',
     noun: 'everything',
+    short: 'Everything',
     hint: 'Every kind of connection.',
     proto: 'all',
     services: [...CAST, ...PRINT, ...FILES],

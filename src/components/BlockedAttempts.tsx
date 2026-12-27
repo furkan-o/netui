@@ -5,10 +5,12 @@ import type { UciConfig } from '../api/types';
 import { getSession } from '../api/ubus';
 import { useApply } from '../api/useApply';
 import type { Place } from '../model/access';
-import { agoLabel, BLOCKED_CAPACITY, endLabel, groupAttempts, parseBlocked, watchOn, watchOps, type AttemptGroup, type End } from '../model/blocked';
+import { agoLabel, BLOCKED_CAPACITY, groupAttempts, parseBlocked, watchOn, watchOps, type AttemptGroup, type End } from '../model/blocked';
 import { displayName, type Client } from '../model/clients';
 import { networkLabel, type Subnet } from '../model/network';
-import { IconBlock } from './icons';
+import { ClientIcon } from './ClientIcon';
+import { IconBlock, IconRouter } from './icons';
+import { CountBar, End as EndBox, More, ReachLine } from './Reach';
 import { Button, Card, Empty } from './ui';
 
 // What the firewall refused, by who tried what (model/blocked.ts): proof that
@@ -27,29 +29,32 @@ function focusName(focus: Place, clients: Client[]): string {
 }
 
 function Who({ e }: { e: End }) {
-  // A device's name opens its panel: that is where it can be blocked.
+  const box = (
+    <EndBox
+      icon={e.kind === 'device' ? <ClientIcon c={e.client} size={15} /> : e.kind === 'router' ? <IconRouter size={15} /> : undefined}
+      title={e.label}
+      sub={e.kind !== 'router' && e.network ? networkLabel(e.network) : undefined}
+    />
+  );
+  // A device opens its panel: that is where it can be blocked.
   return e.kind === 'device' ? (
-    <Link href={`/clients/${e.client.mac}`} class="font-medium hover:underline">
-      {endLabel(e)}
+    <Link href={`/clients/${e.client.mac}`} class="min-w-0 hover:opacity-80" aria-label={`Open ${e.label}`}>
+      {box}
     </Link>
   ) : (
-    <span class="font-medium">{endLabel(e)}</span>
+    box
   );
 }
 
-function Row({ g }: { g: AttemptGroup }) {
+function Row({ g, max }: { g: AttemptGroup; max: number }) {
   return (
-    <li class="flex items-start gap-3 px-5 py-2.5">
-      <IconBlock size={15} class="mt-0.5 shrink-0 text-muted" />
-      <span class="min-w-0 flex-1">
-        <Who e={g.from} /> tried to reach <Who e={g.to} />
-        <span class="block text-xs text-muted">
-          {g.services.slice(0, 3).join(', ')}
-          {g.services.length > 3 && ` and ${g.services.length - 3} more`} · last {agoLabel(g.agoS)}
+    <li class="flex flex-wrap items-center gap-x-4 gap-y-1.5 px-5 py-2.5">
+      <ReachLine class="min-w-0 flex-1" from={<Who e={g.from} />} to={<Who e={g.to} />} kind="none" label={g.services.slice(0, 2).join(', ') + (g.services.length > 2 ? ` +${g.services.length - 2}` : '')} />
+      <span class="flex shrink-0 flex-col items-end gap-1" title="Refused attempts, retries included">
+        <span class="font-medium tabular-nums">
+          {g.count.toLocaleString()}× <span class="font-normal text-muted">· {agoLabel(g.agoS)}</span>
         </span>
-      </span>
-      <span class="shrink-0 tabular-nums font-medium" title="Refused attempts, retries included">
-        {g.count.toLocaleString()}×
+        <CountBar value={g.count} max={max} />
       </span>
     </li>
   );
@@ -87,11 +92,7 @@ export function BlockedAttempts({
   if (!on) {
     body = (
       <div class={compact ? '' : 'px-5 py-4'}>
-        <p class="text-muted">
-          The firewall can keep a list of the connections it refuses between your networks and to the router: which device
-          tried to reach what, and how often. It lets you notice a device that keeps trying things it has no reason to. (An
-          empty list does not prove a group is walled off: the Access Map above is where to check that.)
-        </p>
+        <p class="text-muted">See which device tried to reach something it may not, and how often.</p>
         {!readOnly && (
           <Button class="mt-3" disabled={apply.busy} onClick={() =>
               void apply.start(watchOps(fw, true), {
@@ -114,25 +115,27 @@ export function BlockedAttempts({
       <>
         <ul class="divide-y divide-line">
           {shown.slice(0, limit).map((g) => (
-            <Row key={g.key} g={g} />
+            <Row key={g.key} g={g} max={shown[0]?.count ?? 1} />
           ))}
         </ul>
         {shown.length > limit && <p class="px-5 py-2 text-xs text-muted">And {shown.length - limit} more.</p>}
         {full && (
-          <p class="px-5 py-2 text-xs text-warn">
-            The list is full: one device tried a great many things, and newer attempts are not being added. Stop counting and
-            start again to clear it.
-          </p>
+          <p class="px-5 py-2 text-xs text-warn">The list is full: stop counting and start again to clear it.</p>
         )}
         {q.data.partial && <p class="px-5 py-2 text-xs text-muted">Only the first part of the list could be read.</p>}
         {!compact && (
-          <p class="border-t border-line px-5 py-3 text-xs text-muted">
-            Refused attempts, retries included. A few are normal: gadgets look around for other devices by themselves. Many
-            tries at file sharing, remote desktop or the router’s sign-in from a device with no reason for them are worth a
-            look: click the device to open it, where you can block it. An entry is kept for a week after its last try. Not on
-            this list: devices talking within one network, and anything the firewall drops without an answer. The list starts
-            over when the router or its firewall restarts.
-          </p>
+          <More label="About this list" class="border-t border-line px-5 py-2.5">
+            <p>
+              Refused attempts, retries included. A few are normal: gadgets look around for other devices by themselves. Many
+              tries at file sharing, remote desktop or the router’s sign-in from a device with no reason for them are worth a
+              look: click the device to open it, where you can block it.
+            </p>
+            <p>
+              An entry is kept for a week after its last try. Not on this list: devices talking within one network, and
+              anything the firewall drops without an answer. An empty list does not prove a network is walled off. The list
+              starts over when the router or its firewall restarts.
+            </p>
+          </More>
         )}
       </>
     );

@@ -183,6 +183,6 @@ describe('Sharing', () => {
       target: 'ACCEPT',
     } as never;
     await openSharing();
-    expect(await screen.findByText(/Discovery Relay add-on passes those names on/)).toBeTruthy();
+    expect(await screen.findByText(/apps will not find it by name yet/)).toBeTruthy();
   });
 });

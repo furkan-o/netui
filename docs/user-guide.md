@@ -422,9 +422,11 @@ make new devices wait for approval and count blocked attempts.
 The review says in plain words what will change, above the list of settings.
 After it the networks, their WiFi, firewall and shares are in place (on your
 access points too), and WiFi restarts once. **Devices do not move by themselves**: the last page
-shows each new WiFi with a code a phone can scan, and says what to do with
-each device (join the new WiFi on it, or pull its cable out and push it back
-in). Until a device moves it keeps working where it was. To go back, undo the
+has a card per group with its WiFi as a code a phone can scan, and a
+checklist of the devices to move (join the new WiFi on it, or pull its cable
+out and push it back in). Each one is ticked off by itself once the router
+sees it on its new network. Until a device moves it keeps working where it
+was. To go back, undo the
 change under **Change History**.
 
 **Sharing** lets one network (or one device) use something on another
