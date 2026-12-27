@@ -1,3 +1,4 @@
+import { ExposureCard } from './ExposureCard';
 import { BlockedAttempts } from '../../components/BlockedAttempts';
 import { useMemo, useState } from 'preact/hooks';
 import type { UciConfig } from '../../api/types';
@@ -566,7 +567,7 @@ export function AccessMapTab({
   const pick = (p: Place, edge?: string) => {
     setFocus(p);
     setSelected(edge);
-    document.getElementById('access-map')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    document.getElementById('access-map')?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
   };
 
   const center = {
@@ -601,6 +602,7 @@ export function AccessMapTab({
         </Banner>
       )}
       {exposure && exposure.scope !== 'public' && [...v.incoming].some((r) => r.place.kind === 'internet' && r.path.level !== 'none') && <NatNotice exposure={exposure} />}
+      <ExposureCard ctx={ctx} onFocus={(p) => (p.kind === 'router' ? onTab('policies') : pick(p))} behindNat={!!exposure && exposure.scope !== 'public'} />
       <Summary v={v} />
       <div id="access-map">
         <Card

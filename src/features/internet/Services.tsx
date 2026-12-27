@@ -1,5 +1,7 @@
 import type { ComponentChildren } from 'preact';
 import { useMemo, useState } from 'preact/hooks';
+import { lazy, Suspense } from 'preact/compat';
+import { getSession } from '../../api/ubus';
 import { useQueryClient } from '@tanstack/react-query';
 import { deleteUpnpRule, internetKeys, useDdnsStatus, useUpnpStatus } from '../../api/queries';
 import type { UciConfig, UpnpRule } from '../../api/types';
@@ -101,6 +103,8 @@ export function SqmCard({ cfg, wanL3, fw, wan2 }: { cfg: UciConfig; wanL3: strin
   );
 }
 
+const UpnpAccess = lazy(() => import('./UpnpAccess').then((m) => ({ default: m.UpnpAccess })));
+
 // ---------------------------------------------------------------------------
 // UPnP
 
@@ -157,6 +161,11 @@ export function UpnpCard({ cfg }: { cfg: UciConfig }) {
           </>
         )}
         <SaveRow dirty={dirty} valid onReset={reset} onApply={() => void apply.start(upnpOps(draft, u, cfg), PLAN)} />
+        {u.enabled && !getSession()?.readOnly && (
+          <Suspense fallback={null}>
+            <UpnpAccess cfg={cfg} networks={u.networks} />
+          </Suspense>
+        )}
         {removeError && (
           <div class="pb-3">
             <Banner tone="bad" role="alert">

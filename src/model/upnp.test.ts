@@ -9,7 +9,7 @@ const cfg = (): UciConfig => structuredClone(recorded.cfg.values);
 
 describe('upnp', () => {
   it('reads the factory config', () => {
-    expect(normalizeUpnp(cfg())).toEqual({ section: 'config', enabled: false, upnp: true, natpmp: true, secure: true });
+    expect(normalizeUpnp(cfg())).toEqual({ section: 'config', enabled: false, upnp: true, natpmp: true, secure: true, networks: ['lan'] });
     expect(recorded.status.rules).toEqual([]);
   });
 

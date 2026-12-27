@@ -84,4 +84,15 @@ describe('Client panel Access tab', () => {
     const link = screen.getByRole('link', { name: 'Open the Access Map' });
     expect(link.getAttribute('href')).toContain('/settings/security/access/device%3A02%3A4e%3A55%3A00%3A01%3A10');
   });
+
+  it('lists what the internet can reach, and focuses the map on it', async () => {
+    renderApp('#/settings/security/access');
+    const card = (await screen.findByRole('heading', { name: 'Open to the Internet' })).closest('section')!;
+    // The recording forwards port 8080 to the laptop.
+    const row = await within(card).findByRole('button', { name: /laptop/ });
+    expect(row.textContent).toMatch(/Device on LAN/);
+    expect(row.textContent).toMatch(/8080|80/);
+    fireEvent.click(row);
+    expect(await screen.findByRole('combobox', { name: 'Show access for' })).toHaveProperty('value', 'device:02:4e:55:00:01:10');
+  });
 });

@@ -471,6 +471,14 @@ closes it, through the usual review. Ports open to anyone that attackers try
 first (remote desktop, file sharing, databases) are pointed out, and so are
 port forwards that never apply because an earlier one takes the port.
 
+**Open to the Internet**, at the top of the Access Map, lists everything the
+internet can reach: the router's own services, each device a port forward or
+the DMZ opens, and whole networks a rule opens (over IPv6, say), with the
+services attackers try first marked in red. Click one to see it on the map.
+When UPnP lets every device open ports by itself, it says so: under
+**Internet → UPnP**, **Who may open ports** can limit that to chosen devices
+(the game console, say), each kept on a fixed address.
+
 **Blocked Attempts**, below the map, counts what the firewall refused: *Doorbell
 camera (IoT) tried to reach NAS (LAN), 37 times, file sharing, last 2 min ago*.
 It is off until you press **Start Counting** (a change you review like any

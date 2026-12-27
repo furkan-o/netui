@@ -1,5 +1,5 @@
 import type { UciConfig } from '../api/types';
-import { bool, diffSection, sectionsOfType, type UciOp } from '../api/uci';
+import { bool, diffSection, list, sectionsOfType, type UciOp } from '../api/uci';
 
 // miniupnpd's `config upnpd 'config'` section.
 
@@ -11,9 +11,11 @@ export interface Upnp {
   natpmp: boolean;
   /** Clients may only map ports to their own address. */
   secure: boolean;
+  /** The networks whose devices may ask (internal_iface). */
+  networks: string[];
 }
 
-export type UpnpDraft = Omit<Upnp, 'section'>;
+export type UpnpDraft = Omit<Upnp, 'section' | 'networks'>;
 
 export function normalizeUpnp(cfg: UciConfig): Upnp | undefined {
   const s = sectionsOfType(cfg, 'upnpd')[0];
@@ -24,6 +26,7 @@ export function normalizeUpnp(cfg: UciConfig): Upnp | undefined {
       upnp: bool(s.enable_upnp, true),
       natpmp: bool(s.enable_natpmp, true),
       secure: bool(s.secure_mode, true),
+      networks: list(s.internal_iface).length ? list(s.internal_iface) : ['lan'],
     }
   );
 }
