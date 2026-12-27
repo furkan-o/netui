@@ -123,6 +123,31 @@ $L 22 53 > /dev/null &
 for h in ok1 w1 t1 ap1 i1 i2 gok gw; do ip netns exec $h $L 80 > /dev/null & done
 sleep 1
 
+# Ways around a filter that only looks at plain unicast frames: the waiting
+# device tags its frames with its own VLAN (1) or with VLAN 0, which the bridge
+# takes like untagged ones, or puts a packet for one device in a broadcast
+# frame. Each is sent once before the rules load (it must arrive: the test
+# itself works) and once after (it must not).
+ip netns exec ok1 $L --sink 9999 /tmp/ok1.udp &
+ip netns exec i2 $L --sink 9999 /tmp/i2.udp &
+for v in 0 1; do
+	ip netns exec w1 ip link add link pw1 name pw1.$v type vlan id $v
+	ip netns exec w1 ip link set pw1.$v up
+	ip netns exec w1 ip neigh replace 192.168.1.10 lladdr 02:00:00:00:01:01 dev pw1.$v
+done
+sleep 1
+sneak() { # label
+	ip netns exec w1 $L --send 192.168.1.10 9999 "$1-plain"
+	ip netns exec w1 $L --send 192.168.1.10 9999 "$1-vlan1" pw1.1
+	ip netns exec w1 $L --send 192.168.1.10 9999 "$1-vlan0" pw1.0
+	ip netns exec w1 ip neigh replace 192.168.1.10 lladdr ff:ff:ff:ff:ff:ff dev pw1
+	ip netns exec w1 $L --send 192.168.1.10 9999 "$1-broadcast"
+	ip netns exec w1 ip neigh del 192.168.1.10 dev pw1
+	ip netns exec i1 $L --send 192.168.10.11 9999 "$1-iot"
+	sleep 1
+}
+sneak before
+
 sh /tmp/limits.sh >/tmp/limits.out 2>&1
 nft list table netdev netui >/dev/null 2>&1 || { echo "FAIL: no netdev table"; cat /tmp/limits.out; exit 1; }
 
@@ -154,6 +179,19 @@ probe t1 192.168.10.10 80 refused-or-blocked
 # IoT has no approval: untouched, also the same VLAN through the trunk port.
 probe i1 192.168.10.11 80 open
 probe i1 192.168.1.1 22 open
+# Tagged and broadcast frames from the waiting device (see "sneak" above).
+sneak after
+got() { grep -qx "$1" "$2" 2>/dev/null && echo arrived || echo dropped; }
+check() { # label file line want
+	r=$(got "$3" "$2")
+	if [ "$r" = "$4" ]; then echo "ok   $1: $r"; else echo "FAIL $1: $r, want $4"; fail=1; fi
+}
+for k in plain vlan1 vlan0 broadcast; do
+	check "w1 -> ok1 udp, $k frame, before the rules" /tmp/ok1.udp "before-$k" arrived
+	check "w1 -> ok1 udp, $k frame, waiting" /tmp/ok1.udp "after-$k" dropped
+done
+check "i1 -> i2 udp (no approval on IoT), before" /tmp/i2.udp before-iot arrived
+check "i1 -> i2 udp (no approval on IoT), after" /tmp/i2.udp after-iot arrived
 # The plain bridge: the same, by bridge name.
 probe gok 192.168.20.1 22 open
 probe gw 192.168.20.1 53 open

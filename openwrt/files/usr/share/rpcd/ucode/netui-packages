@@ -76,13 +76,15 @@ const ADDONS = {
 	usbpair: { packages: ['kmod-usb-net-ipheth', 'usbmuxd'] },
 	// The discovery relay for shares between networks: avahi's reflector,
 	// configured by netui's firewall script from the shares. avahi starts on
-	// install listening everywhere; the script turns it off until a share
-	// needs it, and the flag lets it manage a config netui did not write.
-	discovery: { packages: ['avahi-nodbus-daemon'], check: ['avahi-nodbus-daemon', 'avahi-dbus-daemon'],
-		after: 'mkdir -p /etc/netui; touch /etc/netui/discovery-owned; sh /usr/share/netui/limits.sh',
-		// apk and opkg keep a config file that changed: netui's own copy goes,
-		// one it set aside comes back.
-		removed: 'rm -f /etc/netui/discovery-owned; c=/etc/avahi/avahi-daemon.conf; if [ -f $c.netui-orig ]; then mv $c.netui-orig $c; elif head -n 1 $c 2>/dev/null | grep -q "^# netui: discovery relay"; then rm -f $c; rmdir /etc/avahi/services /etc/avahi 2>/dev/null; fi; true' },
+	// install with whatever config is there: netui's own goes in first (off,
+	// listening nowhere; its first line marks it as netui's), so avahi never
+	// answers on the internet side, and the script turns it on when a share
+	// needs it. apk and opkg keep a config file that is not the package's and
+	// leave theirs beside it.
+	discovery: { packages: ['avahi-nodbus-daemon'], check: ['avahi-nodbus-daemon', 'avahi-dbus-daemon'], before: 'discovery-off',
+		after: 'rm -f /etc/avahi/avahi-daemon.conf.apk-new /etc/avahi/avahi-daemon.conf-opkg; sh /usr/share/netui/limits.sh',
+		// netui's own config goes with it; one it set aside comes back.
+		removed: 'c=/etc/avahi/avahi-daemon.conf; if [ -f $c.netui-orig ]; then mv $c.netui-orig $c; elif head -n 1 $c 2>/dev/null | grep -q "^# netui: discovery relay"; then rm -f $c; rmdir /etc/avahi/services /etc/avahi 2>/dev/null; fi; true' },
 	dnsfull: { packages: ['dnsmasq-full'], swap: ['dnsmasq', 'dnsmasq-dhcpv6'], after: 'rm -f /etc/config/dhcp.apk-new /etc/config/dhcp-opkg; /etc/init.d/dnsmasq restart', keep: true },
 };
 
@@ -211,6 +213,8 @@ function script(mgr, action, addon, a, pkgs) {
 		}
 		if (a.before == 'portal-off')
 			s += `[ -s /etc/config/opennds ] || printf "config opennds 'setup'\\n\\toption enabled '0'\\n" > /etc/config/opennds\n`;
+		if (a.before == 'discovery-off')
+			s += `mkdir -p /etc/avahi; [ -s /etc/avahi/avahi-daemon.conf ] || printf "# netui: discovery relay (not set up yet)\\n[server]\\nallow-interfaces=lo\\n[reflector]\\nenable-reflector=no\\n" > /etc/avahi/avahi-daemon.conf\n`;
 		s += `echo "Installing ${join(', ', pkgs)}"\n`;
 		if (mgr == 'apk') {
 			const swap = join(' ', map(filter(a.replaces ?? [], installed), (p) => `'!${p}'`));

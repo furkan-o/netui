@@ -54,6 +54,13 @@
 # addresses and plain numbers reach nft, and only interface names and service
 # types the patterns below allow reach avahi's config.
 
+# One run at a time: a firewall reload and the WiFi hotplug hook can coincide,
+# and two runs side by side would each add the counting rule.
+if command -v flock >/dev/null 2>&1; then
+	exec 9>/var/lock/netui-limits.lock
+	flock 9
+fi
+
 TZ="$(cat /etc/TZ 2>/dev/null)" ucode -e '
 const uci = require("uci").cursor();
 const mac_re = /^[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){5}$/;
@@ -185,8 +192,11 @@ if (length(blocks) || length(l3)) {
 		print(approved_set);
 		// The router itself: addresses, names and time only.
 		print("\tchain approval_in {\n\t\ttype filter hook input priority filter - 1; policy accept;\n");
-		// Only what the device starts: replies to the router (adopting a new access point, say) get through.
-		print(`\t\tiifname { ${devs} } ether saddr != @approved ct state new meta l4proto { tcp, udp } th dport != { 53, 67, 68, 123, 546, 547 } reject\n`);
+		// Only connections the device itself opened (also ones open from before it
+		// had to wait, so a change that cuts off this browser is never confirmed
+		// and rolls back). Its replies to the router (adopting a new access
+		// point, say) get through.
+		print(`\t\tiifname { ${devs} } ether saddr != @approved ct direction original meta l4proto { tcp, udp } th dport != { 53, 67, 68, 123, 546, 547 } reject\n`);
 		print("\t}\n");
 	}
 	print("\tchain forward {\n\t\ttype filter hook forward priority filter - 1; policy accept;\n");
@@ -197,15 +207,16 @@ if (length(blocks) || length(l3)) {
 }
 ' | TZ=UTC0 nft -f -
 
-# The discovery relay. netui writes avahi's config only for a relay asked for
-# in netui (the section) or for an avahi netui installed (the add-on leaves
-# /etc/netui/discovery-owned): a config someone wrote by hand is kept in
+# The discovery relay. netui's own avahi config starts with a marker line (the
+# add-on writes one before it installs avahi, so avahi never starts listening
+# everywhere). A config without the marker is someone else's: it is left
+# alone until a share needs the relay, then kept in
 # avahi-daemon.conf.netui-orig while netui's is in place and put back when the
-# last share that needs the relay goes.
+# last such share goes.
 ucode -e '
 import { readfile, writefile, access, rename, unlink } from "fs";
 const uci = require("uci").cursor();
-const CONF = "/etc/avahi/avahi-daemon.conf", ORIG = CONF + ".netui-orig", OWNED = "/etc/netui/discovery-owned";
+const CONF = "/etc/avahi/avahi-daemon.conf", ORIG = CONF + ".netui-orig";
 const INIT = "/etc/init.d/avahi-daemon";
 const MARK = "# netui: discovery relay";
 const list = (v) => type(v) == "array" ? v : v == null ? [] : [ v ];
@@ -242,8 +253,7 @@ const want = length(devices) >= 2 && length(services) > 0;
 
 const current = readfile(CONF) ?? "";
 const ours = substr(current, 0, length(MARK)) == MARK;
-const owned = !!access(OWNED);
-if (!want && !ours && !owned)
+if (!want && !ours)
 	exit(0);
 
 function conf(on) {
@@ -280,11 +290,13 @@ rlimit-nproc=3
 
 const sh = (cmd) => system(cmd + " >/dev/null 2>&1");
 // Restarts in the background: fw4 waits for this script, avahi takes a second.
-const restart = () => sh(`(${INIT} enable; ${INIT} restart) </dev/null &`);
+// (9: the lock of this script, which a background job must not keep.)
+const restart = () => sh(`(${INIT} enable; ${INIT} restart) </dev/null 9>&- &`);
 const running = () => sh(`${INIT} running`) == 0;
 
 if (want) {
-	if (!ours && !owned && current != "" && !access(ORIG))
+	// Someone else`s config: set aside, the newest one each time.
+	if (!ours && current != "")
 		writefile(ORIG, current);
 	const next = conf(true);
 	if (next != current) {
@@ -295,17 +307,17 @@ if (want) {
 		restart();
 }
 else if (access(ORIG)) {
-	// Someone else`s avahi: theirs again.
+	// Nothing to relay and the avahi was someone else`s: theirs again.
 	rename(ORIG, CONF);
 	if (running())
-		sh(`${INIT} restart </dev/null &`);
+		sh(`${INIT} restart </dev/null 9>&- &`);
 }
 else {
 	// netui`s own avahi with nothing to relay: off, and listening nowhere.
-	if (!ours || current != conf(false))
+	if (current != conf(false))
 		writefile(CONF, conf(false));
 	if (running() || sh(`${INIT} enabled`) == 0)
-		sh(`(${INIT} stop; ${INIT} disable) </dev/null &`);
+		sh(`(${INIT} stop; ${INIT} disable) </dev/null 9>&- &`);
 }
 '
 
@@ -329,7 +341,7 @@ const devices = [];
 const add = (d) => { if (d && match(d, /^[A-Za-z0-9_.@-]{1,15}$/) && index(devices, d) < 0) push(devices, d); };
 uci.foreach("firewall", "zone", (z) => {
 	// The internet: masquerading or named wan (a zone called lan never is).
-	if (z.name != "lan" && (z.name == "wan" || z.masq == "1"))
+	if (z.name != "lan" && (z.name == "wan" || index([ "1", "true", "yes", "on", "enabled" ], lc(z.masq ?? "")) >= 0))
 		return;
 	for (let d in list(z.device))
 		add(d);
@@ -356,26 +368,34 @@ if (fd) {
 	fd.close();
 }
 for (let f in [ [ "4", "ipv4_addr", "ip" ], [ "6", "ipv6_addr", "ip6" ] ]) {
-	print(`add set inet fw4 netui_blocked${f[0]} { type ${f[1]} . ${f[1]} . inet_proto . inet_service; flags dynamic, timeout; timeout 7d; size 4096; counter; }\n`);
+	print(`add set inet fw4 netui_blocked${f[0]} { type ${f[1]} . ${f[1]} . inet_proto . inet_service; flags dynamic, timeout; timeout 7d; size 1024; counter; }\n`);
 	print(`insert rule inet fw4 handle_reject iifname { ${devs} } ct state new meta l4proto { tcp, udp } update @netui_blocked${f[0]} { ${f[2]} saddr . ${f[2]} daddr . meta l4proto . th dport } comment "!netui: blocked attempts"\n`);
 }
-' | nft -f - 2>/dev/null
+' | nft -f - 2>&1 | logger -t netui-firewall
 
 # New devices waiting for approval, on the same network: netdev ingress hooks
-# on this router's own ports and WiFi interfaces drop unicast frames from a
-# MAC that is not approved unless they are for the router itself (its
-# addresses, names and time pass; the inet table above deals with the rest).
-# Broadcast and multicast pass (DHCP, ARP, neighbor discovery).
+# on this router's own ports and WiFi interfaces. A frame from a MAC that is
+# not approved passes only when it is for the router itself (the inet table
+# above deals with it there) or is one of the broadcasts a device needs to
+# get an address: ARP, DHCP, and IPv6 neighbor discovery. Everything else it
+# sends to the network is dropped, other broadcast and multicast included
+# (a unicast IP packet can ride in a broadcast frame).
 #
 # Not the bridge family: on stock kernels it has no meta matches (iifname,
 # ibrname; kmod-nft-bridge is not installed), and frames a DSA switch passes
 # to the router show no VLAN there (bench, DL-WRX36). At ingress an untagged
-# frame belongs to the VLAN its port gives it (bridge-vlan "u"), a tagged one
-# says its VLAN. What never reaches the router is not filtered: devices on
-# the same WiFi band connect in the radio, and an access point connects its
-# own clients. Its own nft batch, so it cannot take the limits down with it.
+# frame belongs to the VLAN its port gives it (bridge-vlan "u"), and so does
+# one tagged with that VLAN or with VLAN 0, which a bridge takes the same
+# way; on a trunk a frame says its VLAN.
+#
+# What never reaches the router's CPU is not filtered, and nothing here can
+# change that: two devices on the same WiFi network of one radio, devices
+# behind the same access point, repeater or switch, and on most routers two
+# devices on the router's own cable ports (the switch chip passes those
+# frames itself). A waiting device can also still answer ARP. Its own nft
+# batch, so a failure here cannot take the limits down with it.
 ucode -e '
-import { readfile, access } from "fs";
+import { readfile, access, popen } from "fs";
 const uci = require("uci").cursor();
 const list = (v) => type(v) == "array" ? v : v == null ? [] : [ v ];
 const mac_re = /^[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){5}$/;
@@ -409,6 +429,7 @@ if (bus) {
 	bus.disconnect();
 }
 const exists = (d) => match(d ?? "", dev_re) && access(`/sys/class/net/${d}`);
+const add = (arr, d) => { if (exists(d) && index(arr, d) < 0) push(arr, d); };
 const router = [];
 const own = (d) => {
 	const m = lc(sys(`/sys/class/net/${d}/address`));
@@ -422,6 +443,7 @@ for (let r, radio in wifi ?? {})
 		if (exists(i.ifname))
 			push(radios, { ifname: i.ifname, networks: list(i.config?.network), tagged: map(filter(list(i.section ? uci.get("wireless", i.section, "network_vlan") : null), (v) => match(v, /:t$/)), (v) => +split(v, ":")[0]) });
 
+// Per network: its devices and which of their frames are its own.
 const chains = [];
 for (let n in list(appr.network)) {
 	if (!match(n, /^[A-Za-z0-9_]+$/))
@@ -444,41 +466,53 @@ for (let n in list(appr.network)) {
 				return;
 			for (let p in list(v.ports)) {
 				const m = match(p, /^([^:]+)(:(.*))?$/);
-				if (!m || !exists(m[1]))
-					continue;
-				push(m[3] != null && index(m[3], "t") >= 0 ? tagged : untagged, m[1]);
+				if (m)
+					add(m[3] != null && index(m[3], "t") >= 0 ? tagged : untagged, m[1]);
 			}
 		});
 		for (let r in radios) {
 			if (index(r.networks, n) >= 0)
-				push(untagged, r.ifname);
+				add(untagged, r.ifname);
 			else if (index(r.tagged, vid) >= 0)
-				push(tagged, r.ifname);
+				add(tagged, r.ifname);
 		}
 		if (length(untagged))
-			push(chains, { devs: untagged, match: "ether type != 8021q" });
-		if (length(tagged))
-			push(chains, { devs: tagged, match: `vlan id ${vid}`, after: true });
+			push(chains, { devs: untagged, mine: [ "ether type != 8021q", `vlan id { 0, ${vid} }` ] });
+		const trunks = filter(tagged, (d) => index(untagged, d) < 0);
+		if (length(trunks))
+			push(chains, { devs: trunks, mine: [ `vlan id ${vid}` ] });
 	}
 	else if (sys(`/sys/class/net/${dev}/bridge/vlan_filtering`) == "0") {
 		// A plain bridge: every port it has now (WiFi that comes up later runs this again, hotplug).
-		for (let p in split(trim(require("fs").popen(`ls /sys/class/net/${dev}/brif 2>/dev/null`)?.read("all") ?? ""), "\n"))
-			if (exists(p))
-				push(untagged, p);
+		const fd = popen(`ls /sys/class/net/${dev}/brif 2>/dev/null`);
+		for (let p in split(trim(fd?.read("all") ?? ""), "\n"))
+			add(untagged, p);
+		fd?.close();
 		if (length(untagged))
-			push(chains, { devs: untagged, match: "" });
+			push(chains, { devs: untagged, mine: [ "" ] });
 	}
 }
-if (!length(chains))
+if (!length(chains) || !length(router))
 	exit(0);
 print("table netdev netui {\n");
 print(`\tset approved {\n\t\ttype ether_addr\n${length(approved) ? `\t\telements = { ${join(", ", approved)} }\n` : ""}\t}\n`);
+print(`\tchain waiting {
+		ether daddr { ${join(", ", router)} } accept
+		ether daddr & 01:00:00:00:00:00 == 00:00:00:00:00:00 drop
+		meta protocol arp accept
+		meta protocol ip udp dport 67 accept
+		meta protocol ip6 udp dport 547 accept
+		meta protocol ip6 icmpv6 type { nd-router-solicit, nd-neighbor-solicit, nd-neighbor-advert, mld-listener-report, mld-listener-done, mld2-listener-report } accept
+		drop
+	}
+`);
 let i = 0;
 for (let c in chains) {
-	// MAC matches before a VLAN match: after it nft reads them inside the VLAN header.
-	const macs = `ether daddr & 01:00:00:00:00:00 == 00:00:00:00:00:00 ether daddr != { ${join(", ", router)} } ether saddr != @approved`;
 	print(`\tchain approval${i++} {\n\t\ttype filter hook ingress devices = { ${join(", ", map(c.devs, (d) => `"${d}"`))} } priority 0; policy accept;\n`);
-	print(`\t\t${c.after ? `${macs} ${c.match}` : `${c.match} ${macs}`} drop\n\t}\n`);
+	print("\t\tether saddr @approved accept\n");
+	for (let m in c.mine)
+		print(`\t\t${m} jump waiting\n`);
+	print("\t}\n");
 }
 print("}\n");
-' | nft -f - 2>/dev/null
+' | nft -f - 2>&1 | logger -t netui-firewall

@@ -85,6 +85,16 @@ function save_registry(reg) {
 	writefile(REGISTRY, sprintf('%.J\n', reg));
 }
 
+// Where new devices wait for approval, the firewall script approves the
+// access points in the registry: after one joins or leaves it, the rules are
+// made again, in the background (the script reads UCI through the library,
+// not through rpcd).
+function approval_changed() {
+	const fw = readfile('/etc/config/firewall') ?? '';
+	if (match(fw, /config netui_approval/) && access('/usr/share/netui/limits.sh'))
+		system('sh /usr/share/netui/limits.sh </dev/null >/dev/null 2>&1 &');
+}
+
 function sessions() {
 	return json(readfile(`${RUN}/sessions.json`) ?? '{}');
 }
@@ -1558,6 +1568,7 @@ const methods = {
 			const reg = load_registry();
 			reg.devices[dev.mac] = dev;
 			save_registry(reg);
+			approval_changed();
 			set_found(dev.mac, a.ip);
 			// A certificate pinned for an earlier adoption of this device is not its now,
 			// nor the SSH host keys kept for it, nor the SSH key it had then.
@@ -1604,6 +1615,7 @@ const methods = {
 			drop_ssh_key(dev);
 			delete reg.devices[dev.mac];
 			save_registry(reg);
+			approval_changed();
 			const s = sessions();
 			delete s[dev.mac];
 			save_sessions(s);

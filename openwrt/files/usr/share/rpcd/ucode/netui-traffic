@@ -142,8 +142,8 @@ function neighbors() {
 	return out;
 }
 
-// Sets netui's firewall script fills with refused connections. At most 4096
-// elements each (about 400 KB as text); the browser parses them
+// Sets netui's firewall script fills with refused connections. At most 1024
+// elements each (about 100 KB as text, 0.06 s to list on a workstation); the browser parses them
 // (src/model/blocked.ts).
 const BLOCKED_MAX = 262144;
 

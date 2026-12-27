@@ -60,4 +60,6 @@ it('writes the configs', () => {
   mkdirSync('out/discovery', { recursive: true });
   writeFileSync('out/discovery/shared.uci', text(shared));
   writeFileSync('out/discovery/norule.uci', text(norule));
+  // And nothing shared: the relay's config goes back to what it was.
+  writeFileSync('out/discovery/none.uci', text(base()));
 });
