@@ -71,6 +71,12 @@ export interface VpnServer {
   /** Server's tunnel address and prefix, from the first IPv4 in `addresses`. */
   address?: string;
   prefix?: number;
+  /**
+   * IPv6 addresses in `addresses`. netui sets up none: without one the tunnel
+   * carries IPv4 only, and an "All traffic" client's IPv6 (::/0) stops at the
+   * router rather than going around the tunnel.
+   */
+  addresses6: string[];
   /** DNS servers for clients; defaults to the server address. */
   dns: string[];
   endpoint?: string;
@@ -212,6 +218,7 @@ export function normalizeVpn(
       listenPort: Number.isInteger(port) && port > 0 ? port : undefined,
       address: addr?.address,
       prefix: addr?.prefix,
+      addresses6: list(s.addresses).filter((a) => a.includes(':')),
       dns: dns.length ? dns : addr ? [addr.address] : [],
       endpoint: str(s.netui_endpoint),
       access: accessOf(firewall, zone && zoneName(zone)),

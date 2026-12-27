@@ -219,6 +219,7 @@ describe('createServerOps', () => {
         managed: true,
         peers: [],
         up: false,
+        addresses6: [],
       }),
     ]);
     expect(normalizeVpn(withServer({ access: 'internet' }).network, withServer({ access: 'internet' }).firewall, undefined, undefined, 0).servers[0]!.access).toBe('internet');
@@ -244,6 +245,23 @@ describe('editServerOps', () => {
     expect(again.firewall[fwSection.lan('wg0')]).toMatchObject({ dest: 'lan' });
     expect(again.firewall[fwSection.dns('wg0')]).toBeUndefined();
     expect(again.network.wg0!.netui_dns).toBeUndefined();
+  });
+
+  it('keeps IPv6 set up by hand: the server address and a client\'s IPv6 address', () => {
+    const s = withServer();
+    s.network.wg0!.addresses = ['10.6.0.1/24', 'fd00:6::1/64'];
+    s.network.p1 = { '.type': 'wireguard_wg0', '.name': 'p1', '.anonymous': false, '.index': 90, description: 'Phone', public_key: 'k', allowed_ips: ['10.6.0.2/32', 'fd00:6::2/128'] };
+    const server = normalizeVpn(s.network, s.firewall, undefined, undefined, 0).servers[0]!;
+    expect(server).toMatchObject({ address: '10.6.0.1', prefix: 24, addresses6: ['fd00:6::1/64'] });
+    expect(server.peers[0]).toMatchObject({ address: '10.6.0.2', allowedIps: ['10.6.0.2/32', 'fd00:6::2/128'] });
+    // Every edit netui makes to it leaves both alone.
+    const edited = staged(s.network, s.firewall, [
+      ...editServerOps(server, { port: '443', dns: '1.1.1.1', access: 'internet', endpoint: '198.51.100.9' }, s),
+      ...setPeerEnabledOps('wg0', 'p1', false, s.network),
+      ...addPeerOps('wg0', peer({ name: 'Laptop', address: '10.6.0.3' }), s.network),
+    ]);
+    expect(edited.network.wg0!.addresses).toEqual(['10.6.0.1/24', 'fd00:6::1/64']);
+    expect(edited.network.p1!.allowed_ips).toEqual(['10.6.0.2/32', 'fd00:6::2/128']);
   });
 
   it('changes nothing when nothing changed', () => {

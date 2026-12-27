@@ -88,6 +88,14 @@ function ServerCard({ server, onEdit }: { server: VpnServer; onEdit: () => void 
             ),
           ],
           ['Gateway IP/subnet', server.address && <span class="font-mono">{`${server.address}/${server.prefix}`}</span>],
+          [
+            'IPv6',
+            server.addresses6.length ? (
+              <span class="font-mono">{server.addresses6.join(', ')}</span>
+            ) : (
+              <span class="text-muted">Not in the tunnel: clients use IPv4</span>
+            ),
+          ],
           ['DNS for clients', server.dns.length ? <span class="font-mono">{server.dns.join(', ')}</span> : null],
           ['Access', ACCESS_LABEL[server.access]],
         ]}

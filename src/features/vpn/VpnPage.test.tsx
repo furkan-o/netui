@@ -80,6 +80,7 @@ describe('VPN', () => {
     withServer();
     renderApp('#/settings/vpn');
     fireEvent.click(await screen.findByRole('button', { name: /Add Client/ }));
+    expect(screen.getByText('Not in the tunnel: clients use IPv4')).toBeDefined();
     const drawer = await screen.findByRole('complementary', { name: 'Add Client' });
     expect((within(drawer).getByLabelText('IP address') as HTMLInputElement).value).toBe('10.6.0.2');
     type(drawer, 'Name', 'Phone');
@@ -93,6 +94,8 @@ describe('VPN', () => {
     expect(text).toContain('Address = 10.6.0.2/32');
     expect(text).toContain('DNS = 10.6.0.1');
     expect(text).toContain('AllowedIPs = 0.0.0.0/0, ::/0');
+    // The tunnel has no IPv6: All traffic says what happens to the device's.
+    expect(within(modal).getByRole('note').textContent).toMatch(/carries IPv4 only.*IPv6 stops at the tunnel/);
     expect(text).toContain('Endpoint = vpn.example.net:51820');
     expect(within(modal).getByRole('img', { name: /WireGuard QR code for Phone/ })).toBeDefined();
     expect(within(modal).getByRole('button', { name: /Download .conf/ })).toBeDefined();
@@ -111,10 +114,19 @@ describe('VPN', () => {
     // Split tunnel limits AllowedIPs to the VPN and home subnets.
     fireEvent.click(within(modal).getByRole('tab', { name: 'Home networks only' }));
     expect(within(modal).getByLabelText('Configuration file').textContent).toMatch(/AllowedIPs = 10\.6\.0\.0\/24, /);
+    expect(within(modal).queryByRole('note')).toBeNull();
 
     fireEvent.click(within(modal).getByRole('button', { name: 'Done' }));
     expect(screen.queryByRole('dialog', { name: /Client configuration/ })).toBeNull();
     expect(await screen.findByText('Phone')).toBeDefined();
+  });
+
+  it('shows the IPv6 addresses of a server set up with IPv6 by hand, and no IPv4-only note', async () => {
+    const r = withServer();
+    r.configs.network!.wg0!.addresses = ['10.6.0.1/24', 'fd00:6::1/64'];
+    renderApp('#/settings/vpn');
+    expect(await screen.findByText('fd00:6::1/64')).toBeDefined();
+    expect(screen.queryByText(/Not in the tunnel/)).toBeNull();
   });
 
   it('drops the keys when the change is discarded', async () => {

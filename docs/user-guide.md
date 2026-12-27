@@ -662,6 +662,11 @@ reach a home server, or to browse safely on hotel WiFi.
 
 (An add-on: **WireGuard VPN**. Restart the router once after installing it.)
 
+The VPN carries IPv4. With **All traffic**, a phone's IPv6 goes into the
+tunnel too and stops there, so nothing leaks around the VPN on hotel WiFi
+and apps use IPv4 while it is connected. Some apps take a moment to switch.
+With **Home networks only**, IPv6 is not touched.
+
 ![The VPN page: the server and its clients, Tailscale, and a VPN service](screenshots/vpn.png)
 
 **Tailscale** is the easier way in when the VPN server cannot work: if your

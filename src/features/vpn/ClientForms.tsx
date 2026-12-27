@@ -214,6 +214,12 @@ export function ClientConfigModal({
             { value: 'split', label: 'Home networks only' },
           ]}
         />
+        {tunnel === 'full' && server && !server.addresses6.length && (
+          <p class="text-xs text-muted" role="note">
+            This VPN carries IPv4 only. With All traffic the device's IPv6 stops at the tunnel instead of going around it,
+            so apps use IPv4 while it is connected. Some take a moment to switch.
+          </p>
+        )}
         <div class="flex flex-col items-center gap-4 sm:flex-row sm:items-start">
           <div class="shrink-0 text-center">
             <QrCode value={text} size={208} label={`WireGuard QR code for ${client.name}`} />
