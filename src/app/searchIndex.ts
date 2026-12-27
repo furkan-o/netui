@@ -35,7 +35,7 @@ const ENTRIES: Entry[] = [
   ['Shared Provider Address (CGNAT)', '/settings/internet', 'Internet', undefined, undefined, 'cgnat carrier-grade nat double nat public ip'],
   // Firewall & Security
   ['Access Map', '/settings/security', 'Firewall & Security', 'Access Map', undefined, 'who can reach what dmz isolated exposed open ports reachable server visualize'],
-  ['Open to the Internet', '/settings/security', 'Firewall & Security', 'Access Map', 'Open to the Internet', 'exposed internet reachable port forward dmz upnp open ports what can the internet see'],
+  ['Open to the Internet', '/settings/security/access/internet', 'Firewall & Security', 'Access Map', 'Open to the Internet', 'exposed internet reachable port forward dmz upnp open ports what can the internet see'],
   ['Network Checks', '/settings/security', 'Firewall & Security', 'Access Map', 'Checks', 'is my dmz right isolated servers guests cameras smart home purpose'],
   ['Split Up My Network', '/settings/networks/plan', 'Networks', undefined, undefined, 'segment vlan guest smart home iot cameras work separate isolate networks wizard'],
   ['Sharing Between Networks', '/settings/security', 'Firewall & Security', 'Sharing', undefined, 'share cast stream print scan files tv printer speaker guests iot across networks vlan discovery mdns relay'],

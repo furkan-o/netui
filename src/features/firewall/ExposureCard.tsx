@@ -1,8 +1,7 @@
-import { useMemo } from 'preact/hooks';
 import { Link } from 'wouter-preact';
 import { useUci } from '../../api/queries';
-import type { AccessContext, Path, Place } from '../../model/access';
-import { internetExposure } from '../../model/exposure';
+import type { Path, Place } from '../../model/access';
+import type { ExposureItem } from '../../model/exposure';
 import { normalizeUpnp } from '../../model/upnp';
 import { upnpPermissions } from '../../model/upnpPerm';
 import { IconGlobe } from '../../components/icons';
@@ -20,17 +19,16 @@ function closeAt(p: Path): { label: string; tab?: 'forwards' | 'rules'; href?: s
 }
 
 export function ExposureCard({
-  ctx,
+  items,
   onFocus,
   onTab,
   behindNat,
 }: {
-  ctx: AccessContext;
+  items: ExposureItem[];
   onFocus: (p: Place) => void;
   onTab: (t: 'forwards' | 'rules') => void;
   behindNat?: boolean;
 }) {
-  const items = useMemo(() => internetExposure(ctx), [ctx]);
   const upnpd = useUci('upnpd').data;
   const upnp = upnpd ? normalizeUpnp(upnpd) : undefined;
   const anyoneOpens = !!upnp?.enabled && !!upnpd && upnpPermissions(upnpd).mode !== 'chosen';
@@ -39,7 +37,7 @@ export function ExposureCard({
     <Card title="Open to the Internet" icon={<IconGlobe size={15} />} flush>
       <p class="px-5 pt-3 text-muted">
         Everything on any of your networks that the internet can start a connection to. Read from the firewall’s settings and
-        the ports devices opened for themselves; it is not a test from outside. Click a line to see it on the map.
+        the ports devices opened for themselves; it is not a test from outside. Click a line to see that device on the map.
       </p>
       {behindNat && (
         <p class="px-5 pt-3 text-xs text-muted">

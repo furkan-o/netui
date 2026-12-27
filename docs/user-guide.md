@@ -469,12 +469,15 @@ devices behind them, and those are never held; and a device can copy the
 hardware address of an approved one. This is a gate, not a lock: the WiFi
 password stays the lock.
 
-**Open to the Internet**, at the top of the Access Map, lists everything on
-any of your networks that the internet can start a connection to: the router's
+The Access Map has two views, with a switch at the top. **One Network or
+Device** is the map described above. **Open to the Internet** (the switch
+shows how many things are) lists everything on any of your networks that the
+internet can start a connection to: the router's
 own services, each device a port forward or the DMZ opens, ports devices
 opened for themselves, and whole networks a rule opens (over IPv6, say), with
 the services attackers try first marked in red. It is read from the settings,
-not tested from outside. Click a line to see it on the map. When UPnP lets
+not tested from outside. Click a line to see that device on the map; each
+line also says where the opening is closed. When UPnP lets
 every device ask for ports, it says so: under **Internet → UPnP**, **Who may
 open ports** can limit that to chosen devices (the game console, say), each
 kept on a fixed address. Ports you forwarded yourself stay as they are.
