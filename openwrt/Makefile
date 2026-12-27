@@ -80,6 +80,8 @@ define Package/netui/install
 	$(INSTALL_BIN) ./files/etc/hotplug.d/net/30-netui-usbwan ./files/etc/hotplug.d/net/31-netui-approval $(1)/etc/hotplug.d/net/
 	$(INSTALL_DIR) $(1)/etc/hotplug.d/iface
 	$(INSTALL_BIN) ./files/etc/hotplug.d/iface/30-netui-standby $(1)/etc/hotplug.d/iface/
+	$(INSTALL_DIR) $(1)/etc/init.d
+	$(INSTALL_BIN) ./files/etc/init.d/netui $(1)/etc/init.d/
 endef
 
 # rpcd reads ACLs at startup.
@@ -102,6 +104,10 @@ if [ -z "$${IPKG_INSTROOT}" ]; then
 	# Before 0.5.0 an opkg upgrade ran the old postrm, which deleted the limits'
 	# tables; build them again (fw4 would only on its next reload).
 	[ "$$(uci -q get firewall.netui_limits)" = include ] && sh /usr/share/netui/limits.sh
+	# No process: only the trigger that makes the approval rules again after a
+	# network or WiFi change (see the script).
+	/etc/init.d/netui enable
+	/etc/init.d/netui start
 	/etc/init.d/rpcd restart
 	uci -q get rpcd.netui >/dev/null || echo "netui: run 'netui-passwd' to create the login, then open http://<router>/netui/"
 fi
@@ -120,6 +126,9 @@ rmdir "$${IPKG_INSTROOT}/www/netui/assets" "$${IPKG_INSTROOT}/www/netui" "$${IPK
 [ -n "$${IPKG_INSTROOT}" ] || nft delete table bridge netui 2>/dev/null
 [ -n "$${IPKG_INSTROOT}" ] || nft delete table inet netui 2>/dev/null
 [ -n "$${IPKG_INSTROOT}" ] || nft delete table netdev netui 2>/dev/null
+# The trigger's start link (the script itself is gone with the package).
+rm -f "$${IPKG_INSTROOT}"/etc/rc.d/S96netui
+[ -n "$${IPKG_INSTROOT}" ] || ubus call service delete '{"name":"netui"}' >/dev/null 2>&1
 # The discovery relay runs from a config only that script keeps right: off.
 if [ -z "$${IPKG_INSTROOT}" ] && head -n 1 /etc/avahi/avahi-daemon.conf 2>/dev/null | grep -q '^# netui: discovery relay'; then
 	/etc/init.d/avahi-daemon stop 2>/dev/null

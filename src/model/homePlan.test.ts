@@ -9,7 +9,7 @@ import { normalizeSwitch, vlanOf } from './ports';
 import { normalizeApproval } from './approval';
 import { watchOn } from './blocked';
 import { discoveryOf, sharesOf } from './sharing';
-import { defaultAssign, existingGroup, groupSsid, newPassword, planHome, suggestGroup, type HomePlanInput } from './homePlan';
+import { defaultAssign, existingGroup, groupSsid, isCamera, newPassword, planHome, suggestGroup, type HomePlanInput } from './homePlan';
 import { normalizeWifi } from './wifi';
 import { isolationChecks, type AccessContext } from './access';
 
@@ -75,11 +75,13 @@ describe('suggestions', () => {
     expect(defaultAssign({ ...laptop, network: 'lab' } as Client, {})).toBe('stay');
     expect(defaultAssign({ ...tv, network: 'iot' } as Client, { smart: 'iot' })).toBe('smart');
     expect(defaultAssign(tv, {})).toBe('smart');
-    // A camera goes with the gadgets until someone asks for a Cameras group; then also from the gadgets' network.
+    // A camera goes with the gadgets, also when there is a Cameras group: most need the internet,
+    // and only its owner knows. The page says so on its row.
     expect(defaultAssign(cam, {}, ['family', 'smart'])).toBe('smart');
-    expect(defaultAssign(cam, {}, ['family', 'smart', 'cameras'])).toBe('cameras');
-    expect(defaultAssign({ ...cam, network: 'iot' } as Client, { smart: 'iot' }, ['family', 'smart', 'cameras'])).toBe('cameras');
-    expect(defaultAssign({ ...cam, network: 'iot' } as Client, { smart: 'iot' }, ['family', 'smart'])).toBe('smart');
+    expect(defaultAssign(cam, {}, ['family', 'smart', 'cameras'])).toBe('smart');
+    expect(defaultAssign({ ...cam, network: 'iot' } as Client, { smart: 'iot' }, ['family', 'smart', 'cameras'])).toBe('smart');
+    expect(isCamera(cam)).toBe(true);
+    expect(isCamera(tv)).toBe(false);
     const p = planHome(input({ assign: { [laptop.mac]: 'stay' }, clients: [{ ...laptop, network: 'lab' } as Client] }));
     if (!p.ok) throw new Error(p.error);
     expect(p.moves).toEqual([]);
@@ -202,6 +204,48 @@ describe('the plan', () => {
     const p = planHome(input({ clients: [onIot], assign: { [onIot.mac]: 'family' } }));
     if (!p.ok) throw new Error(p.error);
     expect(normalizeApproval(applied(p.ops).firewall!).macs.has(onIot.mac)).toBe(true);
+  });
+
+  it('gives the main network a way to a group network that was already there, once', () => {
+    // The "vlan" recording: an IoT network in a zone of its own, which the LAN cannot reach.
+    const v = wrxFixtures('vlan');
+    const network = v.uci.network();
+    const firewall = v.uci.firewall();
+    const base = {
+      network,
+      firewall,
+      dhcp: v.uci.dhcp(),
+      wireless: v.uci.wireless(),
+      sw: normalizeSwitch(network, firewall, v.deviceStatus(), v.board()),
+      subnets: localSubnets(network, firewall, v.ifaceDump()),
+      create: [] as never[],
+      existing: { smart: 'iot' },
+      clients: [tv],
+      assign: { [tv.mac]: 'smart' as const },
+      approval: false,
+      counting: false,
+      relay: false,
+    };
+    const p = planHome(input(base));
+    if (!p.ok) throw new Error(p.error);
+    expect(p.reached).toEqual(['smart']);
+    expect(p.ops).toContainEqual(expect.objectContaining({ op: 'add', type: 'rule', name: 'netui_share_all_1', values: expect.objectContaining({ src: 'lan', dest: 'iot', target: 'ACCEPT' }) }));
+    // With that share in place, a second run adds nothing.
+    const r = new FakeRouter({ network: v.uci.network(), firewall: v.uci.firewall(), wireless: v.uci.wireless(), dhcp: v.uci.dhcp() });
+    const after = stageOn(r, p.ops).firewall!;
+    const again = planHome(input({ ...base, firewall: after }));
+    if (!again.ok) throw new Error(again.error);
+    expect(again.reached).toEqual([]);
+    expect(again.ops).toEqual([]);
+    // The devices to move are still told.
+    expect(again.moves[0]).toMatchObject({ network: 'iot', wifi: [expect.objectContaining({ mac: tv.mac })] });
+  });
+
+  it('tells apart a device that is away from one netui cannot move', () => {
+    const gone = { ...cam, wireless: undefined, wired: undefined } as Client;
+    const p = planHome(input({ clients: [gone], assign: { [gone.mac]: 'cameras' } }));
+    if (!p.ok) throw new Error(p.error);
+    expect(p.moves[0]).toMatchObject({ network: 'cameras', away: [expect.objectContaining({ mac: gone.mac })], manual: [] });
   });
 
   it('leaves out what was not asked for', () => {

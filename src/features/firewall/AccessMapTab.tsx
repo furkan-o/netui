@@ -588,7 +588,7 @@ export function AccessMapTab({
   return (
     <div class="space-y-4">
       <h2 class="text-xs font-semibold tracking-wide text-muted uppercase">Your Whole Network</h2>
-      <ExposureCard ctx={ctx} onFocus={(p) => (p.kind === 'router' ? onTab('policies') : pick(p))} behindNat={!!exposure && exposure.scope !== 'public'} />
+      <ExposureCard ctx={ctx} onFocus={(p) => (p.kind === 'router' ? onTab('policies') : pick(p))} onTab={onTab} behindNat={!!exposure && exposure.scope !== 'public'} />
       <h2 class="pt-2 text-xs font-semibold tracking-wide text-muted uppercase">One Network or Device</h2>
       <div class="max-w-xs">
         <FocusPicker value={focus} onChange={(p) => pick(p)} networks={networks} clients={clients} />

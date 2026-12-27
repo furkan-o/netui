@@ -53,7 +53,7 @@ describe('Sharing', () => {
     pick(check, 'To', `dev:${SPEAKER}`);
     const answer = within(check).getByRole('status');
     expect(answer.textContent).toContain('No');
-    expect(answer.textContent).toContain('laptop cannot connect to kitchen-speaker: LAN is kept apart from IoT.');
+    expect(answer.textContent).toContain('laptop cannot connect to kitchen-speaker: the LAN network is kept apart from the IoT network.');
 
     fireEvent.click(within(answer).getByRole('button', { name: 'Let laptop cast and stream' }));
     const builder = screen.getByRole('heading', { name: 'Share Something' }).parentElement!;

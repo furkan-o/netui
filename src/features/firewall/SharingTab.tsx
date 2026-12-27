@@ -130,7 +130,7 @@ function lead(p: Path, from: string, to: string, nets: { from?: string; to?: str
     case 'none':
       if (p.held) return `${from} cannot connect to ${to} right now.`;
       return p.decided === 'policy' && nets.from && nets.to
-        ? `${from} cannot connect to ${to}: ${nets.from} is kept apart from ${nets.to}.`
+        ? `${from} cannot connect to ${to}: the ${nets.from} network is kept apart from the ${nets.to} network.`
         : `${from} cannot connect to ${to}.`;
     default:
       return `netui cannot tell whether ${from} can connect to ${to}.`;
@@ -163,7 +163,15 @@ function ReachCheck({
     return n ? networkLabel(n) : undefined;
   };
   // The plain sentence already says why a pair kept apart by its networks cannot connect.
-  const reasons = path ? (path.level === 'none' && path.decided === 'policy' && !path.held ? path.why.slice(1) : path.why) : [];
+  const whole = !!path && path.level === 'some' && WHOLE.test(path.label);
+  const reasons = !path
+    ? []
+    : whole
+      ? // "Everything" over one kind of address: name what opens it, without the map's "part of the traffic".
+        path.why.filter((w) => w.section).map((w) => ({ ...w, text: w.text.replace(/: allows part of the traffic\.$/, '.') }))
+      : path.level === 'none' && path.decided === 'policy' && !path.held
+        ? path.why.slice(1)
+        : path.why;
 
   return (
     <Card title="Can this reach that?">
@@ -270,7 +278,7 @@ export function SharingTab({
 
   const add = () => {
     if (!plan?.ok) return;
-    void apply.start(plan.ops, { ...PLAN, onConfirmed: () => setDraft((d) => ({ ...d, src: '', dest: '' })) });
+    void apply.start(plan.ops, { ...PLAN, summary: [`${plan.sentence}.`, ...plan.notes], onConfirmed: () => setDraft((d) => ({ ...d, src: '', dest: '' })) });
   };
 
   return (
@@ -296,8 +304,8 @@ export function SharingTab({
             <AddonMissing addon="discovery">
               Sharing lets devices connect, but apps look for TVs, speakers and printers only on their own network. The
               Discovery Relay add-on passes those names on, so they show up in apps. Every network that takes part in a share
-              sees the names; who can connect is still decided by the shares alone. A few TVs and streaming boxes are found
-              another way and may still need their address typed in.
+              sees the names, in both directions; who can connect is still decided by the firewall. A few TVs and streaming
+              boxes are found another way and may still need their address typed in.
             </AddonMissing>
           </div>
         )}
@@ -387,6 +395,16 @@ export function SharingTab({
                     <p>
                       <Sentence text={plan.sentence} />.
                     </p>
+                    {src?.kind === 'device' && clients.find((c) => c.mac === src.mac)?.randomMac && partyNetwork(src, share) && (
+                      <Banner
+                        tone="warn"
+                        role="status"
+                        actions={<Button onClick={() => setDraft({ ...draft, src: `net:${partyNetwork(src, share)}` })}>Share With Its Whole Network</Button>}
+                      >
+                        This device uses a private WiFi address that can change, and the share follows that address. Sharing with
+                        its whole network keeps working.
+                      </Banner>
+                    )}
                     {plan.notes.length > 0 && (
                       <ul class="list-disc space-y-1 pl-5 text-xs text-muted">
                         {plan.notes.map((n) => (

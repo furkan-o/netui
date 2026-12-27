@@ -5,6 +5,7 @@ import { fixtures } from '../../../test/fixtures';
 import { resetRouter, router } from '../../../test/fakeRouter';
 import { renderApp } from '../../../test/renderApp';
 import { applyReviewed } from '../../../test/applyFlow';
+import { pick } from '../../../test/dom';
 
 vi.mock('../../api/ubus', async (orig) => (await import('../../../test/fakeRouter')).fakeUbusModule(await orig()));
 
@@ -37,7 +38,11 @@ describe('Split up my network', () => {
 
     const devices = (await screen.findByRole('heading', { name: 'Where Does Each Device Go?' })).closest('section')!;
     expect((within(devices).getByRole('combobox', { name: 'Group for living-room-tv' }) as HTMLSelectElement).value).toBe('smart');
-    expect((within(devices).getByRole('combobox', { name: 'Group for doorbell-camera' }) as HTMLSelectElement).value).toBe('cameras');
+    // A camera stays with the gadgets until its owner says it needs no internet; its row says so.
+    const camera = within(devices).getByRole('combobox', { name: 'Group for doorbell-camera' }) as HTMLSelectElement;
+    expect(camera.value).toBe('smart');
+    expect(devices.textContent).toMatch(/A camera\. Only watched at home/);
+    pick(devices, 'Group for doorbell-camera', 'cameras');
     expect(devices.textContent).toMatch(/No internet there: a camera that needs its maker’s app will stop working/);
     fireEvent.click(within(devices).getByRole('button', { name: 'Next' }));
 

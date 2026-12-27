@@ -49,7 +49,8 @@ export function UpnpAccess({ cfg, networks }: { cfg: UciConfig; networks: string
           <div>Who may open ports</div>
           <div class="text-xs text-muted">
             Chosen devices is the safer choice: only the ones you pick (a game console, say) can ask the router to open ports for
-            them, and a hacked gadget cannot. Ports you forwarded yourself stay as they are.
+            them; a hacked gadget cannot, unless it takes over a chosen device’s address. Ports you forwarded yourself stay as
+            they are, and a port another device has open now may stay until it runs out: remove it in the list below.
           </div>
         </div>
         <Segmented

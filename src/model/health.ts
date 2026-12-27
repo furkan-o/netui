@@ -4,6 +4,7 @@
 // finding's fix is a list of UCI ops that goes through the usual review and
 // apply/rollback flow.
 
+import { upnpPermissions } from './upnpPerm';
 import type { FirmwareView } from './firmware';
 import type { InterfaceDump, UciConfig, UciSection } from '../api/types';
 import { HIDDEN_VALUE, bool, diffSection, list, sectionsOfType, str, type UciOp } from '../api/uci';
@@ -350,7 +351,7 @@ function dmz(fw: UciConfig): Check {
       link: { href: '/settings/security', label: 'Firewall' },
     });
   }
-  return { id: 'dmz', label: 'No device is fully exposed to the internet', findings };
+  return { id: 'dmz', label: 'No device has every port open to the internet (DMZ)', findings };
 }
 
 // ---------------------------------------------------------------------------
@@ -449,7 +450,17 @@ function upnp(cfg: UciConfig | undefined): Check {
       fix: { label: 'Turn On Secure Mode', ops: diffSection('upnpd', s['.name'], s, { secure_mode: '1' }) },
     });
   }
-  return { id: 'upnp', label: 'Automatic port forwarding (UPnP) only opens ports for the device asking', findings };
+  // With it on for everyone, say so: the Access Map lists what devices opened, and this is where to limit who may.
+  if (s && bool(s.enabled, false) && cfg && upnpPermissions(cfg).mode !== 'chosen') {
+    findings.push({
+      id: 'upnp-everyone',
+      severity: 'info',
+      title: 'Any device can ask the router to open ports for it (UPnP)',
+      detail: 'Handy for game consoles, but a hacked gadget can use it too. You can limit it to the devices you choose.',
+      link: { href: '/settings/internet', label: 'Choose Devices' },
+    });
+  }
+  return { id: 'upnp', label: 'Automatic port forwarding (UPnP) is off, or limited to devices you chose', findings };
 }
 
 function offload(fw: UciConfig, sqm: UciConfig | undefined): Check {
@@ -525,7 +536,7 @@ const STALE_DAYS = 30;
 
 function updates(fw: FirmwareView | undefined, now: number): Check {
   const findings: Finding[] = [];
-  const link = { href: '/settings/system', label: 'Open Firmware' };
+  const link = { href: '/settings/system', label: 'See Updates' };
   if (fw && !fw.available) {
     findings.push({
       id: 'updates-unchecked',
@@ -542,7 +553,7 @@ function updates(fw: FirmwareView | undefined, now: number): Check {
         id: 'updates-stale',
         severity: 'info',
         title: c ? `Not checked for updates in ${days} days` : 'Not checked for updates yet',
-        detail: 'Check now: a new build of your release brings the security fixes since yours.',
+        detail: 'Check now: a newer build of your release, if there is one, carries the fixes made since yours.',
         link,
       });
     } else if (c.verdict === 'update' && c.to && c.to !== fw.installed) {
@@ -550,7 +561,7 @@ function updates(fw: FirmwareView | undefined, now: number): Check {
         id: `updates-release:${c.to}`,
         severity: 'warn',
         title: `OpenWrt ${c.to} is ready to install`,
-        detail: `You run ${fw.installed ?? 'an older build'}. A newer build of your release brings its security fixes${c.outdated ? ` and ${c.outdated} updated packages` : ''}; your settings and add-ons stay.`,
+        detail: `You run ${fw.installed ?? 'an older build'}. The newer build of your release carries the fixes made since yours${c.outdated ? `, with ${c.outdated} updated packages` : ''}; your settings and add-ons stay.`,
         link,
       });
     } else if (c.verdict === 'update' && c.outdated > 0) {

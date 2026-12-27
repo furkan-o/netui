@@ -16,6 +16,7 @@ import {
   planHome,
   defaultAssign,
   groupSsid,
+  isCamera,
   suggestGroup,
   type Assign,
   type GroupKey,
@@ -24,6 +25,7 @@ import {
 import { useClients, useNetworks, useSwitch } from '../../model/hooks';
 import { attachedSubnets, networkLabel } from '../../model/network';
 import { editView } from '../../model/ports';
+import { syncDiscoveryOps } from '../../model/sharing';
 import { normalizeWifi, wifiQrPayload } from '../../model/wifi';
 import { ClientIcon } from '../../components/ClientIcon';
 import { IconCheckCircle } from '../../components/icons';
@@ -60,7 +62,7 @@ interface Done {
   /** The main network reaches a group now, and the discovery relay was not installed. */
   needsRelay?: boolean;
   networks: { label: string; network: string; ssid?: string; key?: string }[];
-  moves: { label: string; network: string; ssid?: string; wifi: string[]; ports: { name: string; port: string }[]; manual: string[] }[];
+  moves: { label: string; network: string; ssid?: string; wifi: string[]; ports: { name: string; port: string }[]; manual: string[]; away?: string[] }[];
 }
 
 function loadDone(): Done | null {
@@ -128,15 +130,22 @@ function MoveCard({ m }: { m: Done['moves'][number] }) {
         )}
         {m.manual.length > 0 && (
           <li>
-            <span class="font-medium">Not moved: {m.manual.join(', ')}.</span> netui could not move {m.manual.length === 1 ? 'it' : 'these'}{' '}
-            for you ({m.manual.length === 1 ? 'it shares' : 'they share'} a cable port with other devices, or{' '}
-            {m.manual.length === 1 ? 'is' : 'are'} behind another box or away right now).{' '}
-            {m.ssid ? `If it has WiFi, join ${m.ssid} on it. Otherwise ` : ''}
-            {m.ssid ? 'give' : 'Give'} its cable a port of its own and set that port to {m.label} under{' '}
+            <span class="font-medium">On a cable, not moved: {m.manual.join(', ')}.</span>{' '}
+            {m.manual.length === 1 ? 'It shares' : 'They share'} a router port with other devices (through a switch or another
+            box), so netui left the port alone. Plug {m.manual.length === 1 ? 'it' : 'each'} into a router port of its own, then
+            set that port to {m.label} under{' '}
             <Link href="/settings/ports" class="text-accent hover:underline">
               Ports
             </Link>
-            .
+            {m.ssid ? `, or join ${m.ssid} if it has WiFi` : ''}.
+          </li>
+        )}
+        {!!m.away?.length && (
+          <li>
+            <span class="font-medium">Not here right now: {m.away.join(', ')}.</span>{' '}
+            {m.ssid
+              ? `When ${m.away.length === 1 ? 'it is' : 'they are'} back, join ${m.ssid} on ${m.away.length === 1 ? 'it' : 'each'}, the same way.`
+              : `When ${m.away.length === 1 ? 'it is' : 'they are'} back, connect ${m.away.length === 1 ? 'it' : 'them'} to ${m.label}.`}
           </li>
         )}
       </ul>
@@ -144,8 +153,8 @@ function MoveCard({ m }: { m: Done['moves'][number] }) {
   );
 }
 
-function DoneView({ done, relay, onFinish }: { done: Done; relay: boolean; onFinish: () => void }) {
-  const moving = done.moves.some((m) => m.wifi.length || m.ports.length || m.manual.length);
+function DoneView({ done, relay, sync, onFinish }: { done: Done; relay: boolean; sync?: () => void; onFinish: () => void }) {
+  const moving = done.moves.some((m) => m.wifi.length || m.ports.length || m.manual.length || m.away?.length);
   return (
     <div class="space-y-4">
       <Banner tone="ok" role="status">
@@ -157,8 +166,21 @@ function DoneView({ done, relay, onFinish }: { done: Done; relay: boolean; onFin
         <Card title="Casting and Finding Gadgets">
           <AddonMissing addon="discovery">
             Apps look for TVs, speakers and printers only on their own network, so your phone will not find a TV once it is in
-            another group. The Discovery Relay add-on passes their names on. Install it, then press Update Relay under Sharing.
+            another group. The Discovery Relay add-on passes their names on. Install it, and this page offers the last step.
           </AddonMissing>
+        </Card>
+      )}
+      {relay && sync && (
+        <Card title="Casting and Finding Gadgets">
+          <div class="flex flex-wrap items-center gap-4">
+            <p class="min-w-0 flex-1 text-muted">
+              The Discovery Relay is installed but does not pass names between your new groups yet. One more change switches
+              that on, so your phone finds TVs and speakers in the other groups.
+            </p>
+            <Button variant="primary" onClick={sync}>
+              Let Apps Find Them
+            </Button>
+          </div>
         </Card>
       )}
       <div class="grid gap-4 lg:grid-cols-2">
@@ -297,6 +319,11 @@ export function HomePlanPage() {
   // A group the main network reaches (to control a TV, watch a camera): apps there need the relay to find things.
   const reaches = GROUP_ORDER.some((k) => GROUPS[k].familyReaches && (groups.has(k) || existing[k]));
 
+  // The relay installed after the groups were made: its part of the change is still to do.
+  const relaySync = useMemo(
+    () => (relay && firewall.data ? syncDiscoveryOps({ fw: firewall.data, dhcp: dhcp.data, subnets, clients }) : []),
+    [relay, firewall.data, dhcp.data, subnets, clients],
+  );
   const finish = () => {
     sessionStorage.removeItem(DONE_KEY);
     setDone(null);
@@ -322,9 +349,28 @@ export function HomePlanPage() {
         wifi: m.wifi.map(displayName),
         ports: m.ports.map((p) => ({ name: displayName(p.client), port: p.port })),
         manual: m.manual.map(displayName),
+        away: m.away.map(displayName),
       })),
     };
+    if (!plan.ops.length) {
+      // Nothing to change on the router: only devices to move.
+      setDone(result);
+      return;
+    }
+    const made = plan.networks.filter((n) => n.created);
+    const reached = plan.reached.map((k) => GROUPS[k].label);
+    const summary = [
+      ...made.map((n) => `${GROUPS[n.key].label}: a new network${n.ssid ? `, with the WiFi “${n.ssid}”` : ''}, walled off from your other networks.`),
+      ...(reached.length ? [`Your main network can reach ${reached.join(' and ')}; ${reached.length === 1 ? 'it' : 'they'} cannot reach your main network.`] : []),
+      ...plan.moves.flatMap((m) => m.ports.map((x) => `Router port ${x.port} (${displayName(x.client)}) goes to ${groupLabel(m.key)}.`)),
+      ...(relay && reaches ? ['The Discovery Relay passes the names of TVs, speakers and printers between these networks.'] : []),
+      ...(approval ? [`New devices on ${networkLabel('lan')} wait for your approval. Every device netui knows now is approved: the list of addresses below.`] : []),
+      ...(counting ? ['The firewall counts the connections it refuses. netui’s firewall script does this (the same one that does speed limits).'] : []),
+      ...(made.some((n) => n.ssid) ? ['WiFi restarts once: every device drops off for about half a minute.'] : []),
+      'No device moves by itself.',
+    ];
     void apply.start(plan.ops, {
+      summary,
       disruptive: true,
       returnTo: '/settings/networks/plan',
       onConfirmed: () => {
@@ -344,7 +390,12 @@ export function HomePlanPage() {
   return (
     <Page title="Split Up My Network" subtitle="Keep guests, gadgets and cameras apart from your own devices, in a few steps">
       {done ? (
-        <DoneView done={done} relay={relay} onFinish={finish} />
+        <DoneView
+          done={done}
+          relay={relay}
+          sync={relaySync.length ? () => void apply.start(relaySync, { returnTo: '/settings/networks/plan', summary: ['The Discovery Relay starts passing the names of TVs, speakers and printers between the networks you share with.'] }) : undefined}
+          onFinish={finish}
+        />
       ) : loading ? (
         <div class="flex justify-center py-10">
           <Spinner />
@@ -372,7 +423,7 @@ export function HomePlanPage() {
                     label={GROUPS[k].label}
                     hint={
                       existing[k]
-                        ? `You already have this: your ${networkLabel(existing[k]!)} network. netui uses it as ${GROUPS[k].label} and changes nothing about it.`
+                        ? `You already have this: your ${networkLabel(existing[k]!)} network. netui uses it as ${GROUPS[k].label}${GROUPS[k].familyReaches ? ' and makes sure your main network can reach it' : ' as it is'}.`
                         : GROUPS[k].description
                     }
                     checked={groups.has(k) || !!existing[k]}
@@ -406,7 +457,9 @@ export function HomePlanPage() {
                   const note =
                     to === 'cameras'
                       ? 'No internet there: a camera that needs its maker’s app will stop working.'
-                      : c.via && to !== 'stay' && netOf(to) !== c.network
+                      : isCamera(c) && targets.includes('cameras')
+                        ? 'A camera. Only watched at home, or recording to a box at home? Then Cameras keeps it off the internet.'
+                        : c.via && to !== 'stay' && netOf(to) !== c.network
                         ? `Connected through ${c.via.name}: it moves only when that box moves, or when it joins another WiFi itself.`
                         : undefined;
                   return (
@@ -561,7 +614,7 @@ export function HomePlanPage() {
                             <IconCheckCircle size={16} class="mt-0.5 shrink-0 text-ok" />
                             <span>
                               To {m.key === 'family' ? `your main network (${networkLabel('lan')})` : `${GROUPS[m.key].label}${existing[m.key] ? ` (your ${networkLabel(m.network)} network)` : ''}`}:{' '}
-                              {deviceList([...m.wifi, ...m.ports.map((p) => p.client), ...m.manual])}.
+                              {deviceList([...m.wifi, ...m.ports.map((p) => p.client), ...m.manual, ...m.away])}.
                             </span>
                           </li>
                         ))}
@@ -575,17 +628,19 @@ export function HomePlanPage() {
                   <div>
                     <h3 class="text-sm font-semibold">Also</h3>
                     <ul class="mt-1 space-y-2">
-                      {create.filter((k) => GROUPS[k].familyReaches).length > 0 && (
+                      {plan.reached.length > 0 && (
                         <li class="flex gap-2">
                           <IconCheckCircle size={16} class="mt-0.5 shrink-0 text-ok" />
                           <span>
-                            Devices on your main network can reach{' '}
-                            {create
-                              .filter((k) => GROUPS[k].familyReaches)
-                              .map((k) => GROUPS[k].label)
-                              .join(' and ')}
-                            , so you can control and watch them; not the other way around. You can change that under Sharing.
+                            Devices on your main network can reach {plan.reached.map((k) => GROUPS[k].label).join(' and ')}, so you can
+                            control and watch them; not the other way around. You can change that under Sharing.
                           </span>
+                        </li>
+                      )}
+                      {aps.length > 0 && create.length > 0 && (
+                        <li class="flex gap-2">
+                          <IconCheckCircle size={16} class="mt-0.5 shrink-0 text-ok" />
+                          Your access points get the new networks and their WiFi too, right after the change.
                         </li>
                       )}
                       {reaches && (
@@ -621,7 +676,7 @@ export function HomePlanPage() {
               </p>
               <div class="mt-3 flex justify-between">
                 <Button onClick={() => setStep('wifi')}>Back</Button>
-                <Button variant="primary" disabled={!plan.ok || apply.busy || (!create.length && !(plan.ok && plan.moves.length))} onClick={run}>
+                <Button variant="primary" disabled={!plan.ok || apply.busy || (!plan.ops.length && !plan.moves.length)} onClick={run}>
                   Set It Up
                 </Button>
               </div>

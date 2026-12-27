@@ -284,7 +284,8 @@ describe('runChecks', () => {
     s.enabled = '1';
     s.secure_mode = '0';
     const i = input({ upnpd: u });
-    expect(ids(i)).toEqual(['upnp-secure']);
+    // (And a note that every device may ask, with where to limit it.)
+    expect(ids(i)).toEqual(['upnp-secure', 'upnp-everyone']);
     expect(find(i, 'upnp-secure')!.fix!.ops).toEqual([{ op: 'set', config: 'upnpd', section: s['.name'], values: { secure_mode: '1' } }]);
   });
 

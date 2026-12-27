@@ -34,13 +34,13 @@ export function ApprovalTab({ fw, subnets, clients }: { fw: UciConfig; subnets: 
     <div class="space-y-4">
       <Card title="New Devices Wait for Approval">
         <p class="text-muted">
-          On the networks you switch on here, a device the router has never seen has to wait until you approve it. Everything
-          connected at the moment you switch it on is approved, so nothing stops working. Good for your main network; leave it
-          off where guests come and go.
+          On the networks you switch on here, a device the router has never seen has to wait until you approve it. Every
+          device netui knows at the moment you switch it on is approved, so nothing stops working. Good for your main network;
+          leave it off where guests come and go.
         </p>
         <dl class="mt-3 grid gap-x-4 gap-y-1.5 sm:grid-cols-[auto_1fr]">
           <dt class="font-medium">A waiting device gets</dt>
-          <dd class="text-muted">an address, name lookups and the time, so it shows up here.</dd>
+          <dd class="text-muted">an address and name lookups, so it shows up here.</dd>
           <dt class="font-medium">It does not get</dt>
           <dd class="text-muted">the internet, your other networks, or the router’s settings.</dd>
           <dt class="font-medium">On the same network</dt>
@@ -61,15 +61,32 @@ export function ApprovalTab({ fw, subnets, clients }: { fw: UciConfig; subnets: 
                 hint={on ? `New devices wait. ${count} device${count === 1 ? '' : 's'} known here.` : `${count} device${count === 1 ? '' : 's'} known here.`}
                 checked={on}
                 disabled={readOnly || apply.busy}
-                onChange={(v) => void apply.start(approvalNetworkOps(fw, s.network, v, clients, aps), plan)}
+                onChange={(v) =>
+                  void apply.start(approvalNetworkOps(fw, s.network, v, clients, aps), {
+                    ...plan,
+                    summary: v
+                      ? [
+                          `From now on a device that is new to ${networkLabel(s.network)} waits for your approval.`,
+                          'Every device netui knows there now is approved: the list of addresses below.',
+                        ]
+                      : [`New devices on ${networkLabel(s.network)} no longer wait for approval.`],
+                  })
+                }
               />
             );
           })}
         </div>
+        {approval.networks.length > 0 && (
+          <p class="mt-2 text-xs text-muted">
+            Approved so far: {approval.macs.size} devices (the ones netui knew when you switched it on and the ones you approved
+            since; your access points always are).
+          </p>
+        )}
         <p class="mt-2 text-xs text-muted">
           Approve from a device that is already approved: a waiting device cannot open netui. A phone that changes its private
-          WiFi address (after forgetting your WiFi, or by itself every so often) counts as new. Devices behind an approved
-          repeater are never held: the router sees only the repeater.
+          WiFi address (after forgetting your WiFi, or by itself every so often) counts as new. Some repeaters hide the devices
+          behind them: those are never held. A device can copy the hardware address of an approved one, so this is a gate, not
+          a lock; your WiFi password stays the lock.
         </p>
       </Card>
 

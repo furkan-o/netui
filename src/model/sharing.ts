@@ -46,7 +46,7 @@ export const VERBS: Record<ShareVerb, VerbInfo> = {
   cast: {
     phrase: 'cast and stream to',
     noun: 'casting and streaming',
-    hint: 'Play video or music from a phone or computer on a TV or speaker. Casting needs many kinds of connection, so this opens all of them to that device, like “reach everything”.',
+    hint: 'Play video or music from a phone or computer on a TV or speaker. Casting needs many kinds of connection, so this opens all of them to that device, like “reach everything”. Apps that play from the internet work; showing photos or videos stored on the phone may not, because the TV then has to connect back.',
     services: CAST,
   },
   print: {

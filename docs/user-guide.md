@@ -399,24 +399,29 @@ Dashboard when gadgets share a network with your computers) does the whole job
 in four steps. Pick groups:
 
 - *Smart Home*: TVs, speakers, plugs. Online, and your own devices can control
-  them, but they cannot start anything with your devices.
+  them, but they cannot start anything with your devices. (A TV that has to
+  fetch something from one of your devices itself needs a share for that.)
 - *Cameras*: for cameras you watch at home or record to a recorder. You can
   reach them; they cannot reach the internet. A camera or doorbell that works
   through its maker's phone app needs the internet and stops working here: put
   those in Smart Home. This group is never switched on for you.
-- *Guests*: internet only; on WiFi not even each other.
+- *Guests*: internet only. Guests on the same WiFi band are kept from each
+  other too.
 - *Work*: internet only, kept apart both ways.
 
 netui then suggests where each device goes from its name and maker; change any
-it got wrong. A network you already made for one of these (an "IoT" network,
-say) is used as it is. Give the WiFi a name (each group gets "<name> Guests"
+it got wrong. Cameras are suggested for Smart Home, because most need the
+internet; move one to Cameras yourself when it does not. A network you already
+made for one of these (an "IoT" network, say) is used, and netui makes sure
+your main network can reach it. Give the WiFi a name (each group gets "<name> Guests"
 and so on) and check the passwords. If your phone should still find the TV
 after the split, install the **Discovery Relay** on that step. netui can also
 move a wired device that is alone on one of the router's ports with its port,
 make new devices wait for approval and count blocked attempts.
 
-After one review the networks, their WiFi, firewall and shares are in place,
-and WiFi restarts once. **Devices do not move by themselves**: the last page
+The review says in plain words what will change, above the list of settings.
+After it the networks, their WiFi, firewall and shares are in place (on your
+access points too), and WiFi restarts once. **Devices do not move by themselves**: the last page
 shows each new WiFi with a code a phone can scan, and says what to do with
 each device (join the new WiFi on it, or pull its cable out and push it back
 in). Until a device moves it keeps working where it was. To go back, undo the
@@ -447,8 +452,8 @@ show up.
 **New Devices** makes a device the router has never seen wait until you say
 so. Switch it on for a network (your main one, say; leave it off where guests
 come and go): everything connected at that moment is approved, so nothing
-stops working. After that, a new device gets an address and name lookups and
-nothing more: no internet, none of your other networks, and not the router's
+stops working (every device netui knows then). After that, a new device gets
+an address and name lookups and nothing more: no internet, none of your other networks, and not the router's
 settings, until you press **Approve**, in that tab, in its panel under
 **Client Devices**, or from the banner on the Dashboard. **Block** keeps it
 out for good. Approve from a device that is already approved: a waiting
@@ -459,9 +464,10 @@ traffic it passes itself: between WiFi and cable, and between different WiFi
 names or bands. It cannot stop what never passes through it: devices on the
 same WiFi name and band, behind the same access point, switch or repeater, and
 on most routers two devices plugged into the router's own ports. A phone that
-changes its private WiFi address counts as new, and devices behind an approved
-repeater are never held. This is a second line of defense; the WiFi password
-stays the first.
+changes its private WiFi address counts as new; some repeaters hide the
+devices behind them, and those are never held; and a device can copy the
+hardware address of an approved one. This is a gate, not a lock: the WiFi
+password stays the lock.
 
 **Open to the Internet**, at the top of the Access Map, lists everything on
 any of your networks that the internet can start a connection to: the router's
@@ -482,9 +488,10 @@ would drown them out). A few attempts are normal: gadgets look around for
 other devices by themselves. Many tries at file sharing, remote desktop or the
 router's sign-in from a device with no reason for them are worth a look: click
 the device to open its panel, where you can block it. Not on the list: devices
-talking within one network, and anything a rule drops without answering. The
-list starts over when the router restarts, and holds about a thousand
-entries. The same list, for one device, is on its **Access** tab under
+talking within one network, and anything a rule drops without answering. An
+empty list does not prove a network is walled off; the Access Map is where to
+check that. The list starts over when the router or its firewall restarts,
+and holds about a thousand entries. The same list, for one device, is on its **Access** tab under
 **Client Devices**.
 
 Below the map, **Who Can Start Connections** lists every network against

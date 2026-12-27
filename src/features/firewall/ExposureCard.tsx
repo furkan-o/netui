@@ -1,7 +1,7 @@
 import { useMemo } from 'preact/hooks';
 import { Link } from 'wouter-preact';
 import { useUci } from '../../api/queries';
-import type { AccessContext, Place } from '../../model/access';
+import type { AccessContext, Path, Place } from '../../model/access';
 import { internetExposure } from '../../model/exposure';
 import { normalizeUpnp } from '../../model/upnp';
 import { upnpPermissions } from '../../model/upnpPerm';
@@ -11,7 +11,24 @@ import { Card, Empty, Pill } from '../../components/ui';
 // "Open to the Internet": everything the internet can reach, from the Access
 // Map's own paths (model/exposure.ts). A row focuses the map on it.
 
-export function ExposureCard({ ctx, onFocus, behindNat }: { ctx: AccessContext; onFocus: (p: Place) => void; behindNat?: boolean }) {
+/** Where an opening is closed: the port forwards, the device's own requests (UPnP), or the rule that opens it. */
+function closeAt(p: Path): { label: string; tab?: 'forwards' | 'rules'; href?: string } {
+  if (p.forwards.some((f) => f.upnp)) return { label: 'Opened by the device itself: see UPnP', href: '/settings/internet' };
+  if (p.forwards.length) return { label: 'Close it under Port Forwarding', tab: 'forwards' };
+  return { label: 'Change it under Traffic Rules', tab: 'rules' };
+}
+
+export function ExposureCard({
+  ctx,
+  onFocus,
+  onTab,
+  behindNat,
+}: {
+  ctx: AccessContext;
+  onFocus: (p: Place) => void;
+  onTab: (t: 'forwards' | 'rules') => void;
+  behindNat?: boolean;
+}) {
   const items = useMemo(() => internetExposure(ctx), [ctx]);
   const upnpd = useUci('upnpd').data;
   const upnp = upnpd ? normalizeUpnp(upnpd) : undefined;
@@ -34,8 +51,8 @@ export function ExposureCard({ ctx, onFocus, behindNat }: { ctx: AccessContext; 
       ) : (
         <ul class="divide-y divide-line">
           {items.map((i) => (
-            <li key={i.title + i.what}>
-              <button type="button" class="flex w-full items-start gap-3 px-5 py-2.5 text-left hover:bg-hover" onClick={() => onFocus(i.place)}>
+            <li key={i.title + i.what} class="pb-2">
+              <button type="button" class="flex w-full items-start gap-3 px-5 pt-2.5 pb-1 text-left hover:bg-hover" onClick={() => onFocus(i.place)}>
                 <span class="min-w-0 flex-1">
                   <span class="font-medium">{i.title}</span> <span class="text-xs text-muted">{i.what}</span>
                   <span class="block text-xs text-muted">{i.path.why[0]?.text}</span>
@@ -49,6 +66,19 @@ export function ExposureCard({ ctx, onFocus, behindNat }: { ctx: AccessContext; 
                   <Pill tone={i.path.level === 'all' ? 'bad' : 'warn'}>{i.path.label}</Pill>
                 </span>
               </button>
+              {i.place.kind !== 'router' &&
+                (() => {
+                  const c = closeAt(i.path);
+                  return c.href ? (
+                    <Link href={c.href} class="px-5 text-xs text-accent hover:underline">
+                      {c.label}
+                    </Link>
+                  ) : (
+                    <button type="button" class="px-5 text-xs text-accent hover:underline" onClick={() => onTab(c.tab!)}>
+                      {c.label}
+                    </button>
+                  );
+                })()}
             </li>
           ))}
         </ul>

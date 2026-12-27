@@ -1,0 +1,25 @@
+#!/bin/sh /etc/rc.common
+# netui: no process runs from this script. It only asks procd to call it
+# when the network or wireless config changes, to make the rules for new
+# devices waiting for approval again: they name this router's ports and WiFi
+# interfaces (see /usr/share/netui/limits.sh), and a port moved to another
+# network, or a WiFi added, changes which ones. The firewall itself runs
+# that script on every start and reload, so there is nothing to do at boot.
+
+START=96
+USE_PROCD=1
+
+start_service() {
+	:
+}
+
+reload_service() {
+	[ "$(uci -q get firewall.netui_approval)" = netui_approval ] || return 0
+	[ -f /usr/share/netui/limits.sh ] || return 0
+	# Once the network has settled; in the background, procd does not wait.
+	( sleep 5; sh /usr/share/netui/limits.sh ) </dev/null >/dev/null 2>&1 &
+}
+
+service_triggers() {
+	procd_add_reload_trigger network wireless
+}

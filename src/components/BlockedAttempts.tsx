@@ -89,11 +89,15 @@ export function BlockedAttempts({
       <div class={compact ? '' : 'px-5 py-4'}>
         <p class="text-muted">
           The firewall can keep a list of the connections it refuses between your networks and to the router: which device
-          tried to reach what, and how often, over the last week. It lets you see that a group really is walled off, and notice
-          a device that keeps trying things it has no reason to.
+          tried to reach what, and how often. It lets you notice a device that keeps trying things it has no reason to. (An
+          empty list does not prove a group is walled off: the Access Map above is where to check that.)
         </p>
         {!readOnly && (
-          <Button class="mt-3" disabled={apply.busy} onClick={() => void apply.start(watchOps(fw, true))}>
+          <Button class="mt-3" disabled={apply.busy} onClick={() =>
+              void apply.start(watchOps(fw, true), {
+                summary: ['The firewall starts keeping a list of the connections it refuses.', 'netui’s firewall script does the counting (the same one that does speed limits).'],
+              })
+            }>
             Start Counting
           </Button>
         )}
@@ -125,8 +129,9 @@ export function BlockedAttempts({
           <p class="border-t border-line px-5 py-3 text-xs text-muted">
             Refused attempts, retries included. A few are normal: gadgets look around for other devices by themselves. Many
             tries at file sharing, remote desktop or the router’s sign-in from a device with no reason for them are worth a
-            look: click the device to open it, where you can block it. Not on this list: devices talking within one network,
-            and anything the firewall drops without an answer. The list starts over when the router restarts.
+            look: click the device to open it, where you can block it. An entry is kept for a week after its last try. Not on
+            this list: devices talking within one network, and anything the firewall drops without an answer. The list starts
+            over when the router or its firewall restarts.
           </p>
         )}
       </>

@@ -379,6 +379,16 @@ export function ApplyDialog({
           <p class="py-3 text-muted">These edits match what is already on the router.</p>
         ) : (
           <>
+            {!!s.plan.summary?.length && (
+              <div class="mb-3">
+                <ul class="list-disc space-y-1 pl-5">
+                  {s.plan.summary.map((t) => (
+                    <li key={t}>{t}</li>
+                  ))}
+                </ul>
+                <p class="mt-2 text-xs text-muted">The settings behind it, as they are written on the router:</p>
+              </div>
+            )}
             <ChangeList changes={s.changes} label={sectionLabel} />
             {s.plan.cutoff?.map((c) => (
               <div key={c} class="mt-3">

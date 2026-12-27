@@ -22,7 +22,7 @@ function loadMine(): string[] {
   }
 }
 
-export function useLookAlikes(neighbors: Neighbor[], gatewayBssids: string[]): { found: LookAlike[]; unread: number; dismiss: (bssid: string) => void } {
+export function useLookAlikes(neighbors: Neighbor[], gatewayBssids: string[]): { found: LookAlike[]; unread: number; names: string[]; dismiss: (bssid: string) => void } {
   const wireless = useUci('wireless').data;
   // (Only WiFi that is on: a switched-off leftover with a common name would flag every neighbor using it.)
   const ours = wireless ? normalizeWifi(wireless).wlans.filter((w) => w.enabled).map((w) => ({ ssid: w.ssid, security: w.security })) : [];
@@ -43,6 +43,7 @@ export function useLookAlikes(neighbors: Neighbor[], gatewayBssids: string[]): {
   return {
     found,
     unread,
+    names: [...new Set(ours.map((w) => w.ssid).filter(Boolean))],
     dismiss: (bssid) => {
       const next = [...mine, bssid.toLowerCase()];
       setMine(next);
@@ -55,15 +56,38 @@ export function useLookAlikes(neighbors: Neighbor[], gatewayBssids: string[]): {
   };
 }
 
-export function LookAlikesCard({ found, unread, dismiss }: { found: LookAlike[]; unread: number; dismiss: (bssid: string) => void }) {
-  if (!found.length) return null;
+export function LookAlikesCard({
+  found,
+  unread,
+  dismiss,
+  scanned,
+  names,
+}: {
+  found: LookAlike[];
+  unread: number;
+  dismiss: (bssid: string) => void;
+  /** Networks the last scan found; undefined before any scan. */
+  scanned?: number;
+  /** Our WiFi names that were compared. */
+  names: string[];
+}) {
+  if (!found.length) {
+    // After a scan: say that the check ran, and against what.
+    return scanned !== undefined && names.length ? (
+      <p class="text-xs text-muted">
+        No look-alike WiFi: none of the {scanned} networks nearby uses {names.length === 1 ? 'the name' : 'one of the names'}{' '}
+        {names.map((n) => `“${n}”`).join(', ')} from a radio that is not yours.
+      </p>
+    ) : null;
+  }
   return (
     <Card title="Look-Alike WiFi" icon={<IconWarning size={15} />} flush>
       <p class="px-5 pt-3 text-muted">
         Another radio nearby uses the name of your WiFi. Often that is a neighbor who picked the same name, or a repeater or
-        access point of yours that netui does not manage. Your devices keep using your own router, and a phone does not join a
-        copy that has no password by itself, but a person might pick it by hand. If it is yours, mark it. If it is not and it
-        stays, a less common WiFi name ends the confusion. netui checks each time you scan.
+        access point of yours that netui does not manage. A phone does not join a copy that has no password, or another
+        password, by itself, though a person might pick it by hand; a copy that uses your password can be joined without
+        anyone noticing. If it is yours, mark it. If it is not and it stays, change your WiFi name (and password, if you gave
+        it out). netui checks each time you scan.
       </p>
       {unread > 0 && (
         <p class="px-5 pt-2 text-xs text-muted">
