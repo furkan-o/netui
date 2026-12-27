@@ -954,7 +954,8 @@ export type AddonKey =
   | 'https'
   | 'dnsfull'
   | 'usbtether'
-  | 'usbpair';
+  | 'usbpair'
+  | 'discovery';
 
 export interface PackagesJob {
   action: 'install' | 'remove';

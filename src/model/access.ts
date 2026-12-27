@@ -27,6 +27,7 @@ import { normalizeFilters, RESOLVERS, type DnsForcers } from './contentFilter';
 import { DMZ_NAME } from './firewall';
 import { networkLabel, type Subnet } from './network';
 import { cellOps, policyMatrix, ROUTER, zoneList, type PolicyCell, type PolicyMatrix, type Zone } from './policy';
+import { shareVerbOf, VERBS } from './sharing';
 
 // ---------------------------------------------------------------------------
 // Places and paths
@@ -78,7 +79,7 @@ export interface Why {
   text: string;
   section?: string;
   /** Where it is edited: a Firewall & Security tab. */
-  tab?: 'rules' | 'forwards' | 'policies';
+  tab?: 'rules' | 'forwards' | 'policies' | 'sharing';
 }
 
 export interface ForwardInfo {
@@ -846,6 +847,8 @@ function ruleWhy(r: UciSection, what: string): Why {
   // A rule a service added lives in the service, not in the firewall config: nothing to edit under Traffic Rules.
   const by = str(r.source);
   if (by) return { text: `A rule ${by} adds: ${what}` };
+  const share = shareVerbOf(r['.name']);
+  if (share) return { text: `Shared for ${VERBS[share].noun}: ${what}`, section: r['.name'], tab: 'sharing' };
   return { text: `Rule "${ruleName(r)}": ${what}`, section: r['.name'], tab: 'rules' };
 }
 
@@ -1855,7 +1858,7 @@ function dedupe(ops: UciOp[]): UciOp[] {
 /** Why a path could not be fixed in one click. */
 function noFixText(p: Path, from: string, to: string): string {
   if (p.decided === 'rule') {
-    const r = p.why.find((w) => w.tab === 'rules');
+    const r = p.why.find((w) => w.tab === 'rules' || w.tab === 'sharing');
     return r ? `${r.text} Change it under Traffic Rules.` : 'A traffic rule decides this.';
   }
   if (p.cell?.via === 'zone-forward') return `${from} and ${to} share a firewall zone. Give ${from} a zone of its own to keep them apart.`;

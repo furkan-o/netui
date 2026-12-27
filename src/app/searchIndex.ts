@@ -36,6 +36,8 @@ const ENTRIES: Entry[] = [
   // Firewall & Security
   ['Access Map', '/settings/security', 'Firewall & Security', 'Access Map', undefined, 'who can reach what dmz isolated exposed open ports reachable server visualize'],
   ['Network Checks', '/settings/security', 'Firewall & Security', 'Access Map', 'Checks', 'is my dmz right isolated servers guests cameras smart home purpose'],
+  ['Sharing Between Networks', '/settings/security', 'Firewall & Security', 'Sharing', undefined, 'share cast stream print scan files tv printer speaker guests iot across networks vlan discovery mdns relay'],
+  ['Can This Reach That?', '/settings/security', 'Firewall & Security', 'Sharing', 'Can this reach that?', 'why cannot reach blocked connect between networks'],
   ['Zone Policies', '/settings/security', 'Firewall & Security', 'Policies', 'Zone Policies', 'zones isolation guest lan wan between networks'],
   ['Router Access from the Internet', '/settings/security', 'Firewall & Security', 'Policies', 'Router Access from the Internet', 'ping wan ssh remote admin'],
   ['Traffic Rules', '/settings/security', 'Firewall & Security', 'Traffic Rules', undefined, 'firewall rule allow block schedule'],

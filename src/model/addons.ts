@@ -1,5 +1,6 @@
 import type { AddonKey, PackagesJob, UciConfig } from '../api/types';
 import type { UciOp } from '../api/uci';
+import { discoveryOps } from './sharing';
 import { removeTailscaleOps } from './tailscale';
 
 // What each add-on is for, in the words the install dialog and the Add-ons
@@ -73,6 +74,11 @@ export const ADDONS: Record<AddonKey, AddonInfo> = {
     description: 'For phones that ask you to trust this device before they share their connection over USB.',
     mb: 7.5,
   },
+  discovery: {
+    label: 'Discovery Relay',
+    description: 'Lets devices find shared TVs, speakers and printers on other networks by name.',
+    mb: 0.4,
+  },
   dnsfull: {
     label: 'Full DNS Package (Sites That Skip the VPN)',
     description: 'Replaces the basic DNS and DHCP software with the full one, which can send chosen sites around the VPN.',
@@ -90,6 +96,8 @@ const CLEANUP: Partial<Record<AddonKey, (ctx: { network: UciConfig; firewall: Uc
   // An interface and a masquerading zone that accepts input, for a device
   // that no longer exists.
   tailscale: removeTailscaleOps,
+  // The relay's section and the multicast DNS rules for it; the shares stay.
+  discovery: ({ firewall }) => discoveryOps(firewall, { networks: [], services: [] }),
 };
 
 export const hasCleanup = (addon: AddonKey) => !!CLEANUP[addon];

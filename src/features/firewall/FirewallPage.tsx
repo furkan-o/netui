@@ -46,6 +46,7 @@ import { TrafficRulesTab } from './TrafficRulesTab';
 import { LUCI_FIREWALL, LUCI_RULES, PLAN, PROTOCOLS, protoLabel, type Host } from './shared';
 import { DmzCard } from './Dmz';
 
+const SharingTab = lazy(() => import('./SharingTab').then((m) => ({ default: m.SharingTab })));
 const AccessMapTab = lazy(() => import('./AccessMapTab').then((m) => ({ default: m.AccessMapTab })));
 
 /** Zone that holds the destination address, so forwards to a guest network go to its zone. */
@@ -233,10 +234,11 @@ function PortForwardForm({
   );
 }
 
-type Tab = 'policies' | 'rules' | 'forwards' | 'filtering' | 'blocked' | 'access';
+type Tab = 'policies' | 'sharing' | 'rules' | 'forwards' | 'filtering' | 'blocked' | 'access';
 
 const TABS: { value: Tab; label: string }[] = [
   { value: 'policies', label: 'Policies' },
+  { value: 'sharing', label: 'Sharing' },
   { value: 'rules', label: 'Traffic Rules' },
   { value: 'forwards', label: 'Port Forwarding' },
   { value: 'filtering', label: 'Ad Blocking & Filtering' },
@@ -358,7 +360,7 @@ export function FirewallPage() {
   const networkIds = useMemo(() => (networks ?? []).filter((n) => !isTunnelNetwork(n)).map((n) => n.id), [networks]);
 
   return (
-    <Page title="Firewall & Security" subtitle="Who can reach what, zone policies, traffic rules, port forwarding and content filtering">
+    <Page title="Firewall & Security" subtitle="Who can reach what, zone policies, sharing between networks, traffic rules, port forwarding and content filtering">
       <LoadError error={error} />
       <div class="mb-4">
         <Tabs flush value={tab} onChange={setTab} tabs={TABS} />
@@ -371,6 +373,10 @@ export function FirewallPage() {
         </Suspense>
       ) : tab === 'policies' ? (
         <PolicyTab fw={fw} uiZone={uiZone} network={network} />
+      ) : tab === 'sharing' ? (
+        <Suspense fallback={<Loading />}>
+          <SharingTab fw={fw} dhcp={dhcp.data} subnets={subnets} clients={clients} uiZone={uiZone} />
+        </Suspense>
       ) : tab === 'rules' ? (
         <TrafficRulesTab fw={fw} subnets={subnets} clients={clients} network={network} />
       ) : tab === 'forwards' ? (

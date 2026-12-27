@@ -1641,6 +1641,7 @@ const PACKAGE_NAMES: Record<AddonKey, string> = {
   dnsfull: 'dnsmasq-full',
   usbtether: 'kmod-usb-net-rndis',
   usbpair: 'usbmuxd',
+  discovery: 'avahi-nodbus-daemon',
 };
 
 /** Neighboring networks: a handful, at the strengths and channels of a block of flats. */

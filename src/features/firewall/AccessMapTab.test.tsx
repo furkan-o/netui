@@ -22,7 +22,7 @@ describe('Access Map', () => {
       .map((t) => t.textContent);
     expect(tabs[0]).toBe('Policies');
     expect(tabs.at(-1)).toBe('Access Map');
-    expect(tabs).not.toContain('Sharing');
+    expect(tabs[1]).toBe('Sharing');
     fireEvent.click(screen.getByRole('tab', { name: 'Access Map' }));
     // The recording forwards two ports into the LAN.
     expect(await screen.findByText('Open to the internet on 2 ports')).toBeTruthy();

@@ -74,6 +74,13 @@ const ADDONS = {
 	// Phones that have to be paired (trusted) before they tether over USB:
 	// their driver and the pairing daemon, which pulls in OpenSSL (~7.5 MB).
 	usbpair: { packages: ['kmod-usb-net-ipheth', 'usbmuxd'] },
+	// The discovery relay for shares between networks: avahi's reflector,
+	// configured by netui's firewall script from the shares. avahi starts on
+	// install listening everywhere; the script turns it off until a share
+	// needs it, and the flag lets it manage a config netui did not write.
+	discovery: { packages: ['avahi-nodbus-daemon'], check: ['avahi-nodbus-daemon', 'avahi-dbus-daemon'],
+		after: 'mkdir -p /etc/netui; touch /etc/netui/discovery-owned; sh /usr/share/netui/limits.sh',
+		removed: 'rm -f /etc/netui/discovery-owned; c=/etc/avahi/avahi-daemon.conf; [ -f $c.netui-orig ] && mv $c.netui-orig $c' },
 	dnsfull: { packages: ['dnsmasq-full'], swap: ['dnsmasq', 'dnsmasq-dhcpv6'], after: 'rm -f /etc/config/dhcp.apk-new /etc/config/dhcp-opkg; /etc/init.d/dnsmasq restart', keep: true },
 };
 
@@ -229,6 +236,8 @@ function script(mgr, action, addon, a, pkgs) {
 		s += mgr == 'apk' ? `apk del ${quote_all(pkgs)} || return 1\n` : `opkg remove --autoremove ${quote_all(pkgs)} || return 1\n`;
 		if (a.after && match(a.after, /rpcd reload/))
 			s += `/etc/init.d/rpcd reload\n`;
+		if (a.removed)
+			s += `${a.removed}\n`;
 	}
 	s += `echo "Done"\n}\nrun > log 2>&1\necho $? > exit\n`;
 	return s;

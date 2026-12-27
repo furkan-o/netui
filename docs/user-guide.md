@@ -394,6 +394,24 @@ your WiFi keeps it as long as it does not forget the network.
 
 **Settings → Firewall & Security.**
 
+**Sharing** lets one network (or one device) use something on another
+without opening everything: *Guests can cast and stream to Living room TV*,
+*IoT can print and scan on Office printer*. Pick who, what they can do
+(cast and stream, print and scan, open shared folders, or everything) and
+which device or network; netui writes one firewall rule and says it back as a
+sentence. A device that is shared gets a fixed address so the rule keeps
+pointing at it. **Can this reach that?** at the top answers the question for
+any two devices or networks, with the reasons, and offers a share where the
+answer is no.
+
+Apps find TVs, speakers and printers by name, and those names stay on their
+own network. The **Discovery Relay** add-on (about 0.4 MB) passes them on for
+your shares, only the kinds each share needs (casting, printing, folders) and
+only between the networks involved. Who may actually connect is still decided
+by the shares. Some TVs and older streaming boxes are found another way
+(SSDP) that the relay does not pass; use the device's address in the app if it
+does not show up.
+
 **Access Map** (the last tab) shows who can reach what. Pick a network or a
 device: what can reach it is on the left, what it can reach is on the right.
 

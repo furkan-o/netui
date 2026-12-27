@@ -28,8 +28,14 @@
 # into UTC here with the current offset; after a daylight saving change they
 # are an hour off until the next firewall reload (any apply, or a restart).
 #
+# netui_discovery (list network, list service): the discovery relay between
+#   networks (Firewall & Security > Sharing). The relay is avahi's reflector;
+#   its config is not UCI, so it is written here from the section, and avahi
+#   restarted only when it changed. See discovery() below.
+#
 # Values come from UCI, which anyone with access can edit, so only MAC
-# addresses and plain numbers reach nft.
+# addresses and plain numbers reach nft, and only interface names and service
+# types the patterns below allow reach avahi's config.
 
 TZ="$(cat /etc/TZ 2>/dev/null)" ucode -e '
 const uci = require("uci").cursor();
@@ -122,3 +128,115 @@ if (length(blocks)) {
 	print("\t}\n}\n");
 }
 ' | TZ=UTC0 nft -f -
+
+# The discovery relay. netui writes avahi's config only for a relay asked for
+# in netui (the section) or for an avahi netui installed (the add-on leaves
+# /etc/netui/discovery-owned): a config someone wrote by hand is kept in
+# avahi-daemon.conf.netui-orig while netui's is in place and put back when the
+# last share that needs the relay goes.
+ucode -e '
+import { readfile, writefile, access, rename, unlink } from "fs";
+const uci = require("uci").cursor();
+const CONF = "/etc/avahi/avahi-daemon.conf", ORIG = CONF + ".netui-orig", OWNED = "/etc/netui/discovery-owned";
+const INIT = "/etc/init.d/avahi-daemon";
+const MARK = "# netui: discovery relay";
+const list = (v) => type(v) == "array" ? v : v == null ? [] : [ v ];
+
+if (!access(INIT))
+	exit(0);
+
+const s = uci.get_all("firewall", "netui_discovery");
+const devices = [], services = [];
+if (s?.[".type"] == "netui_discovery" && s.enabled != "0") {
+	// Each network by its layer 3 device (a bridge), as avahi names interfaces.
+	let dump;
+	const bus = require("ubus").connect();
+	if (bus) {
+		dump = bus.call("network.interface", "dump")?.interface;
+		bus.disconnect();
+	}
+	for (let n in list(s.network)) {
+		if (!match(n, /^[A-Za-z0-9_]+$/))
+			continue;
+		let dev;
+		for (let i in dump ?? [])
+			if (i.interface == n)
+				dev = i.l3_device ?? i.device;
+		dev ??= uci.get("network", n, "device");
+		if (dev && match(dev, /^[A-Za-z0-9_.@-]{1,15}$/) && index(devices, dev) < 0)
+			push(devices, dev);
+	}
+	for (let t in list(s.service))
+		if (match(t, /^_[A-Za-z0-9-]{1,63}\._(tcp|udp)$/) && index(services, t) < 0)
+			push(services, t);
+}
+const want = length(devices) >= 2 && length(services) > 0;
+
+const current = readfile(CONF) ?? "";
+const ours = substr(current, 0, length(MARK)) == MARK;
+const owned = !!access(OWNED);
+if (!want && !ours && !owned)
+	exit(0);
+
+function conf(on) {
+	return `${MARK} between networks (Firewall & Security > Sharing).
+# Written on every firewall start and reload from the firewall config section
+# netui_discovery: change the shares in netui, not this file.
+[server]
+use-ipv4=yes
+use-ipv6=yes
+check-response-ttl=no
+use-iff-running=no
+allow-interfaces=${length(devices) ? join(",", devices) : "lo"}
+
+[publish]
+publish-addresses=yes
+publish-hinfo=no
+publish-workstation=no
+publish-domain=yes
+
+[reflector]
+enable-reflector=${on ? "yes" : "no"}
+reflect-ipv=no
+reflect-filters=${join(",", services)}
+
+[rlimits]
+rlimit-core=0
+rlimit-data=4194304
+rlimit-fsize=0
+rlimit-nofile=64
+rlimit-stack=4194304
+rlimit-nproc=3
+`;
+}
+
+const sh = (cmd) => system(cmd + " >/dev/null 2>&1");
+// Restarts in the background: fw4 waits for this script, avahi takes a second.
+const restart = () => sh(`(${INIT} enable; ${INIT} restart) </dev/null &`);
+const running = () => sh(`${INIT} running`) == 0;
+
+if (want) {
+	if (!ours && !owned && current != "" && !access(ORIG))
+		writefile(ORIG, current);
+	const next = conf(true);
+	if (next != current) {
+		writefile(CONF, next);
+		restart();
+	}
+	else if (!running())
+		restart();
+}
+else if (access(ORIG)) {
+	// Someone else`s avahi: theirs again.
+	rename(ORIG, CONF);
+	if (running())
+		sh(`${INIT} restart </dev/null &`);
+}
+else {
+	// netui`s own avahi with nothing to relay: off, and listening nowhere.
+	if (!ours || current != conf(false))
+		writefile(CONF, conf(false));
+	if (running() || sh(`${INIT} enabled`) == 0)
+		sh(`(${INIT} stop; ${INIT} disable) </dev/null &`);
+}
+'
