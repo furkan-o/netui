@@ -6,6 +6,9 @@
 //   switch        an older switch chip (swconfig): { name, model, vlans,
 //                 ports: [{ num, up, speed, duplex }], hosts: [{ mac, port }] },
 //                 or { name: null } on a router without one
+//   blocked       what the firewall refused, when counting is on
+//                 (netui_watch, see /usr/share/netui/limits.sh):
+//                 { on, partial, v4, v6 }, each set as nft prints it
 //
 // text: /proc/net/nf_conntrack as is, whole lines, at most MAX_BYTES and
 // what TIME_MS allows; the browser parses it (src/model/conntrack.ts).
@@ -139,7 +142,42 @@ function neighbors() {
 	return out;
 }
 
+// Sets netui's firewall script fills with refused connections. At most 4096
+// elements each (about 400 KB as text); the browser parses them
+// (src/model/blocked.ts).
+const BLOCKED_MAX = 262144;
+
+function blocked_set(family) {
+	const fd = popen(`nft list set inet fw4 netui_blocked${family} 2>/dev/null`);
+	if (!fd)
+		return null;
+	let r = null;
+	try {
+		r = conntrack.read(fd, { time_ms: TIME_MS, max_bytes: BLOCKED_MAX });
+	}
+	catch (e) {
+	}
+	fd.close();
+	return r;
+}
+
 const methods = {
+	// Counts of what the firewall refused, by source, destination and port.
+	// Read-only: addresses and ports of the router's own networks.
+	blocked: {
+		call: function() {
+			const v4 = blocked_set('4');
+			const v6 = blocked_set('6');
+			const on = !!(v4 && match(v4.text, /set netui_blocked4/));
+			return {
+				on,
+				partial: !!(v4?.partial || v6?.partial),
+				v4: on ? v4.text : '',
+				v6: v6 && match(v6.text, /set netui_blocked6/) ? v6.text : '',
+			};
+		}
+	},
+
 	connections: {
 		call: function() {
 			const total = readInt('/proc/sys/net/netfilter/nf_conntrack_count');

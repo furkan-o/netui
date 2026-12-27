@@ -230,6 +230,17 @@ const SERVICE_PORTS: Record<string, string> = {
 /** Open to anyone, these are what scanners try first. */
 const RISKY = new Set(['File transfer (FTP)', 'Telnet', 'File sharing', 'Remote desktop', 'Screen sharing', 'Database', 'MQTT']);
 
+/** The service a single port belongs to, ranges included (137 is file sharing). */
+export function serviceOfPort(port: number): string | undefined {
+  return (
+    serviceOf(String(port)) ??
+    Object.entries(SERVICE_PORTS).find(([k]) => {
+      const m = /^(\d+)-(\d+)$/.exec(k);
+      return !!m && port >= Number(m[1]) && port <= Number(m[2]);
+    })?.[1]
+  );
+}
+
 /** The service a port or range is known for. */
 export function serviceOf(spec: string): string | undefined {
   return SERVICE_PORTS[spec.replace(':', '-')];

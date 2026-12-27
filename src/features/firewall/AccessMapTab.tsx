@@ -1,3 +1,4 @@
+import { BlockedAttempts } from '../../components/BlockedAttempts';
 import { useMemo, useState } from 'preact/hooks';
 import type { UciConfig } from '../../api/types';
 import { useApply } from '../../api/useApply';
@@ -646,6 +647,7 @@ export function AccessMapTab({
           </Card>
         )}
       </div>
+      <BlockedAttempts fw={fw} subnets={subnets} clients={clients} focus={focus} />
       <GridCard ctx={ctx} focus={focus} onFocus={pick} />
       <NotOnMap ctx={ctx} />
     </div>

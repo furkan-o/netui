@@ -33,6 +33,16 @@
 #   its config is not UCI, so it is written here from the section, and avahi
 #   restarted only when it changed. See discovery() below.
 #
+# netui_watch (enabled): count what the firewall refuses (Access Map >
+#   Blocked Attempts). Two sets in fw4's own table, ip and ipv6, keyed by
+#   source . destination . protocol . port, each with a counter and a week's
+#   timeout from the last attempt, filled by one rule at the top of fw4's
+#   handle_reject chain for new TCP/UDP connections that come in on a local
+#   network's device (never the internet's: scans would fill it). handle_reject
+#   is where fw4 sends everything it rejects; a zone or rule set to DROP is not
+#   counted. fw4 rebuilds its chains on every reload but keeps sets and their
+#   elements, so the rule is added again here and the counts carry on.
+#
 # Values come from UCI, which anyone with access can edit, so only MAC
 # addresses and plain numbers reach nft, and only interface names and service
 # types the patterns below allow reach avahi's config.
@@ -240,3 +250,55 @@ else {
 		sh(`(${INIT} stop; ${INIT} disable) </dev/null &`);
 }
 '
+
+# Blocked attempts (netui_watch).
+ucode -e '
+const uci = require("uci").cursor();
+const list = (v) => type(v) == "array" ? v : v == null ? [] : [ v ];
+const w = uci.get_all("firewall", "netui_watch");
+const on = w?.[".type"] == "netui_watch" && w.enabled != "0";
+if (!on) {
+	print("destroy set inet fw4 netui_blocked4\ndestroy set inet fw4 netui_blocked6\n");
+	exit(0);
+}
+let dump;
+const bus = require("ubus").connect();
+if (bus) {
+	dump = bus.call("network.interface", "dump")?.interface;
+	bus.disconnect();
+}
+const devices = [];
+const add = (d) => { if (d && match(d, /^[A-Za-z0-9_.@-]{1,15}$/) && index(devices, d) < 0) push(devices, d); };
+uci.foreach("firewall", "zone", (z) => {
+	// The internet: masquerading or named wan (a zone called lan never is).
+	if (z.name != "lan" && (z.name == "wan" || z.masq == "1"))
+		return;
+	for (let d in list(z.device))
+		add(d);
+	for (let n in list(z.network)) {
+		let dev;
+		for (let i in dump ?? [])
+			if (i.interface == n)
+				dev = i.l3_device ?? i.device;
+		add(dev ?? uci.get("network", n, "device"));
+	}
+});
+if (!length(devices))
+	exit(0);
+const devs = join(", ", map(devices, (d) => `"${d}"`));
+// Run outside a firewall reload (package install, an add-on), the rule from
+// the last run is still there: replace it, never count twice.
+const fd = require("fs").popen("nft -a list chain inet fw4 handle_reject 2>/dev/null");
+if (fd) {
+	for (let l = fd.read("line"); length(l); l = fd.read("line")) {
+		const m = match(l, /!netui: blocked attempts.*# handle ([0-9]+)/);
+		if (m)
+			print(`delete rule inet fw4 handle_reject handle ${m[1]}\n`);
+	}
+	fd.close();
+}
+for (let f in [ [ "4", "ipv4_addr", "ip" ], [ "6", "ipv6_addr", "ip6" ] ]) {
+	print(`add set inet fw4 netui_blocked${f[0]} { type ${f[1]} . ${f[1]} . inet_proto . inet_service; flags dynamic, timeout; timeout 7d; size 4096; counter; }\n`);
+	print(`insert rule inet fw4 handle_reject iifname { ${devs} } ct state new meta l4proto { tcp, udp } update @netui_blocked${f[0]} { ${f[2]} saddr . ${f[2]} daddr . meta l4proto . th dport } comment "!netui: blocked attempts"\n`);
+}
+' | nft -f - 2>/dev/null

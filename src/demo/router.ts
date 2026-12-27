@@ -68,6 +68,8 @@ type Handler = (args: Args, sid: string) => unknown;
 const DEMO_WRITES = /^(uci\.(set|add|delete|rename|order|apply|confirm|rollback|revert)|system\.reboot|hostapd\..+\.del_client|netui\.firmware\.(check|upgrade)|netui\.packages\.(install|remove))$/;
 
 const now = () => Date.now() / 1000;
+/** When this page loaded the demo: counts that grow while it runs start here. */
+const DEMO_START = now();
 const clone = <T>(v: T): T => structuredClone(v);
 const str = (v: unknown) => (typeof v === 'string' ? v : undefined);
 const list = (v: unknown): string[] => (Array.isArray(v) ? v.map(String) : typeof v === 'string' ? v.split(/\s+/).filter(Boolean) : []);
@@ -767,6 +769,36 @@ export class DemoRouter {
     return { hosts, neigh };
   }
 
+  /**
+   * What the firewall refused, once counting is on (netui_watch): the smart
+   * devices on IoT poking at the LAN and the router, as nft prints the set.
+   */
+  private blockedSets() {
+    const w = this.uci.committed('firewall').netui_watch;
+    const on = w?.['.type'] === 'netui_watch' && str(w.enabled) !== '0';
+    if (!on) return { on: false, partial: false, v4: '', v6: '' };
+    const ip = (name: string) => {
+      const c = CLIENTS.find((x) => x.name === name);
+      return c ? this.ipOf(c) : undefined;
+    };
+    // [from, to, proto, port, attempts, minutes ago]; growing slowly while the demo runs.
+    const extra = Math.floor((now() - DEMO_START) / 60);
+    const rows: [string | undefined, string | undefined, string, number, number, number][] = [
+      [ip('doorbell-camera'), ip('nas'), 'tcp', 445, 37 + extra, 2],
+      [ip('doorbell-camera'), ip('nas'), 'tcp', 139, 12, 2],
+      [ip('smart-plug'), '192.168.10.1', 'tcp', 22, 4, 95],
+      [ip('kitchen-speaker'), ip('desktop-pc'), 'udp', 1900, 9, 30],
+    ];
+    const elements = rows
+      .filter((r) => r[0] && r[1])
+      .map(([a, b, proto, port, n, ago]) => {
+        const left = 7 * 86400 - ago * 60;
+        return `${a} . ${b} . ${proto} . ${port} counter packets ${n} bytes ${n * 60} expires ${Math.floor(left / 86400)}d${Math.floor((left % 86400) / 3600)}h${Math.floor((left % 3600) / 60)}m`;
+      });
+    const v4 = `table inet fw4 {\n\tset netui_blocked4 {\n\t\ttype ipv4_addr . ipv4_addr . inet_proto . inet_service\n\t\tsize 4096\n\t\tflags dynamic,timeout\n\t\tcounter\n\t\ttimeout 7d\n\t\telements = { ${elements.join(',\n\t\t\t     ')} }\n\t}\n}\n`;
+    return { on: true, partial: false, v4, v6: '' };
+  }
+
   private conntrack(): ConnectionsReply {
     const t = now();
     const out: string[] = [];
@@ -1314,6 +1346,7 @@ export class DemoRouter {
       'luci.getLocaltime': () => ({ result: Math.floor(now()) }),
       'netui.traffic.connections': () => this.conntrack(),
       'netui.traffic.bridge': () => this.bridgeHosts(),
+      'netui.traffic.blocked': () => this.blockedSets(),
       'luci.upnp.get_status': () => {
         if (!this.installed.upnp) throw new Status(UbusStatus.NOT_FOUND);
         const on = str(Object.values(u.committed('upnpd')).find((s) => s['.type'] === 'upnpd')?.enabled) === '1';

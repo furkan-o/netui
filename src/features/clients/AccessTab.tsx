@@ -8,6 +8,7 @@ import { dev, focusView, placeKey } from '../../model/access';
 import { useAccessContext } from '../../model/accessHooks';
 import type { Client } from '../../model/clients';
 import type { Subnet } from '../../model/network';
+import { BlockedAttempts } from '../../components/BlockedAttempts';
 
 /** The client panel's Access tab: who can reach this device and what it can reach, as two lists. */
 export function AccessTab({ c, fw, subnets, clients }: { c: Client; fw: UciConfig; subnets: Subnet[]; clients: Client[] }) {
@@ -48,6 +49,7 @@ export function AccessTab({ c, fw, subnets, clients }: { c: Client; fw: UciConfi
           </ul>
         </div>
       )}
+      <BlockedAttempts fw={fw} subnets={subnets} clients={clients} focus={dev(c.mac)} compact />
       <Link href={`/settings/security/access/${encodeURIComponent(placeKey(dev(c.mac)))}`} class="inline-flex text-accent hover:underline">
         Open the Access Map
       </Link>

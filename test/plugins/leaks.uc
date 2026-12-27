@@ -286,6 +286,7 @@ plan('netui.tailscale set', 10, () => call('netui.tailscale', 'set', { routes: [
 plan('netui.traffic connections', 10, () => call('netui.traffic', 'connections'));
 plan('netui.traffic bridge', 10, () => call('netui.traffic', 'bridge'));
 plan('netui.traffic switch', 10, () => call('netui.traffic', 'switch'));
+plan('netui.traffic blocked', 10, () => call('netui.traffic', 'blocked'));
 
 plan('netui.users', 5, () => {
 	call('netui.users', 'list');

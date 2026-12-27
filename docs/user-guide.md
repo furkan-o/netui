@@ -444,6 +444,16 @@ closes it, through the usual review. Ports open to anyone that attackers try
 first (remote desktop, file sharing, databases) are pointed out, and so are
 port forwards that never apply because an earlier one takes the port.
 
+**Blocked Attempts**, below the map, counts what the firewall refused: *Doorbell
+camera (IoT) tried to reach NAS (LAN), 37 times, file sharing, last 2 min ago*.
+It is off until you press **Start Counting** (a change you review like any
+other). Each attempt is kept for a week after the last one, and only
+connections that start on your own networks count (scans from the internet
+would drown them out). It shows that keeping a network apart works, and it
+points out a device that pokes around where it has no business. The same list,
+for one device, is on its **Access** tab under **Client Devices**. A zone or
+rule set to *drop* rather than *reject* is not counted.
+
 Below the map, **Who Can Start Connections** lists every network against
 every other. With many networks, ones that behave exactly alike fold into one
 row (*Lab ×3*); click it to unfold. Where something depends on what netui

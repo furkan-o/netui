@@ -102,6 +102,10 @@ check(type(t.r?.text) == 'string' && type(t.r?.partial) == 'bool', 'netui.traffi
 
 // The bridge table: a list (empty without a bridge), or a plain error where
 // ucode's rtnl module is missing; never a failed call.
+// Counting refused connections is off unless netui_watch turned it on: no sets, nothing to show.
+let bl = call('netui.traffic', 'blocked');
+check(type(bl.r?.on) == 'bool' && type(bl.r?.v4) == 'string' && bl.ms < 1000, 'netui.traffic blocked answers', `on ${bl.r?.on}, ${bl.ms} ms`);
+
 let b = call('netui.traffic', 'bridge');
 check((type(b.r?.hosts) == 'array' || type(b.r?.error) == 'string') && b.ms < 1000, 'netui.traffic bridge answers',
 	`${b.ms} ms, ${b.r?.hosts != null ? length(b.r.hosts) + ' hosts' : b.r?.error}`);
