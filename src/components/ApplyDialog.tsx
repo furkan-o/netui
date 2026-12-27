@@ -110,6 +110,10 @@ const TYPE_LABEL: Record<string, string> = {
   dhcp: 'DHCP pool',
   netui_person: 'Person',
   netui_limit: 'Speed limit',
+  netui_watch: 'Count of blocked attempts',
+  netui_approval: 'Approval of new devices',
+  netui_discovery: 'Discovery relay',
+  perm_rule: 'UPnP permission',
   include: 'Firewall script',
 };
 

@@ -16,7 +16,7 @@
 import type { UciConfig, UciValue } from '../api/types';
 import { list, sectionsOfType, str, type UciOp } from '../api/uci';
 import { inSubnet, parseCidr } from '../lib/ip';
-import { clientSettings, clientSettingsOps, displayName, type Client } from './clients';
+import { clientSettings, clientSettingsOps, displayName, frameMac, type Client } from './clients';
 import { networkLabel, type Subnet } from './network';
 import { zoneList, zoneOfNetwork, type Zone } from './policy';
 import { includeOps } from './speedLimit';
@@ -46,13 +46,13 @@ export const VERBS: Record<ShareVerb, VerbInfo> = {
   cast: {
     phrase: 'cast and stream to',
     noun: 'casting and streaming',
-    hint: 'Streaming opens changing ports, so the device can be reached on any port from there.',
+    hint: 'Play video or music from a phone or computer on a TV or speaker. Casting needs many kinds of connection, so this opens all of them to that device, like “reach everything”.',
     services: CAST,
   },
   print: {
     phrase: 'print and scan on',
     noun: 'printing and scanning',
-    hint: 'Printing and scanning ports only (web page, IPP, raw printing).',
+    hint: 'Print and scan from an app or computer. Ink levels, and scanning started at the printer’s own buttons, may not work.',
     proto: 'tcp',
     ports: ['80', '443', '515', '631', '9100'],
     services: PRINT,
@@ -60,7 +60,7 @@ export const VERBS: Record<ShareVerb, VerbInfo> = {
   files: {
     phrase: 'open shared folders on',
     noun: 'shared folders',
-    hint: 'File sharing ports only.',
+    hint: 'Open shared folders on a computer or storage box. If it does not show up by itself, type its address in the file manager.',
     proto: 'tcp',
     ports: ['139', '445', '548'],
     services: FILES,
@@ -68,7 +68,7 @@ export const VERBS: Record<ShareVerb, VerbInfo> = {
   all: {
     phrase: 'reach everything on',
     noun: 'everything',
-    hint: 'Every port and protocol.',
+    hint: 'Every kind of connection.',
     proto: 'all',
     services: [...CAST, ...PRINT, ...FILES],
   },
@@ -323,9 +323,9 @@ export function planShare(d: ShareDraft, ctx: ShareContext, relay = false): Shar
   const name = sentence(d, ctx);
   const values: Record<string, UciValue> = { name, src: src.zone.name, dest: dest.zone.name, target: 'ACCEPT' };
   if (d.src.kind === 'device') {
-    values.src_mac = [src.mac!.toUpperCase()];
+    values.src_mac = [(src.client ? frameMac(src.client) : src.mac!).toUpperCase()];
     if (src.client?.randomMac) {
-      notes.push(`${src.label} uses a private address that can change. If it stops working, share with its whole network instead.`);
+      notes.push(`${src.label} uses a private WiFi address (a random hardware address) that can change. If the share stops working, share with its whole network instead.`);
     }
   } else if (shared(src.zone, src.network!) && src.subnet) {
     values.src_ip = [cidr(src.subnet)];
@@ -348,9 +348,9 @@ export function planShare(d: ShareDraft, ctx: ShareContext, relay = false): Shar
   if (relay) {
     const after: Share = { section, name, verb: d.verb, enabled: true, src: d.src, dest: d.dest, srcZone: src.zone.name, destZone: dest.zone.name };
     ops.push(...discoveryOps(ctx.fw, discoveryFor([...sharesOf(ctx.fw, ctx.subnets), after], ctx)));
-    notes.push(`${src.network ? networkLabel(src.network) : 'The other network'} sees ${info.noun} announcements from ${dest.network ? networkLabel(dest.network) : 'there'}, so apps find ${dest.label} by name.`);
+    notes.push(`The discovery relay passes the names of such devices between the networks you share with, so apps on ${src.network ? networkLabel(src.network) : 'the other network'} find ${dest.label}.`);
   } else if (d.verb !== 'all') {
-    notes.push(`Apps on ${src.network ? networkLabel(src.network) : 'the other network'} may not find ${dest.label} by themselves: discovery stays within each network unless the discovery relay is installed.`);
+    notes.push(`Apps on ${src.network ? networkLabel(src.network) : 'the other network'} can connect to ${dest.label} but may not find it by themselves: install the discovery relay (offered here once you share) so they do.`);
   }
   return { ok: true, ops, sentence: name, notes };
 }

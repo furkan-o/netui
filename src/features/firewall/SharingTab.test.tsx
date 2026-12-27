@@ -53,8 +53,7 @@ describe('Sharing', () => {
     pick(check, 'To', `dev:${SPEAKER}`);
     const answer = within(check).getByRole('status');
     expect(answer.textContent).toContain('No');
-    expect(answer.textContent).toContain('laptop cannot start connections to kitchen-speaker.');
-    expect(answer.textContent).toContain('no forwarding from LAN to kitchen-speaker');
+    expect(answer.textContent).toContain('laptop cannot connect to kitchen-speaker: LAN is kept apart from IoT.');
 
     fireEvent.click(within(answer).getByRole('button', { name: 'Let laptop cast and stream' }));
     const builder = screen.getByRole('heading', { name: 'Share Something' }).parentElement!;
@@ -99,6 +98,31 @@ describe('Sharing', () => {
     expect(router.configs.firewall!.netui_share_print_1).toBeUndefined();
   });
 
+  it('answers yes for a pair a casting share covers, and offers no more shares', async () => {
+    router.configs.firewall!.netui_share_cast_1 = {
+      '.name': 'netui_share_cast_1',
+      '.type': 'rule',
+      '.anonymous': false,
+      '.index': 99,
+      name: 'laptop can cast and stream to kitchen-speaker',
+      src: 'lan',
+      src_mac: [LAPTOP.toUpperCase()],
+      dest: 'iot',
+      dest_ip: ['192.168.10.104'],
+      target: 'ACCEPT',
+    } as never;
+    await openSharing();
+    const check = screen.getByRole('heading', { name: 'Can this reach that?' }).closest('section')!;
+    await waitFor(() => expect(within(check).getAllByRole('option', { name: 'kitchen-speaker' }).length).toBeGreaterThan(0));
+    pick(check, 'From', `dev:${LAPTOP}`);
+    pick(check, 'To', `dev:${SPEAKER}`);
+    const answer = within(check).getByRole('status');
+    expect(answer.textContent).toMatch(/^Yes/);
+    expect(answer.textContent).toContain('laptop can connect to kitchen-speaker in every way (over IPv4');
+    expect(answer.textContent).not.toMatch(/Partly/);
+    expect(within(answer).queryByRole('button', { name: /cast and stream/ })).toBeNull();
+  });
+
   it('says when something is already possible', async () => {
     await openSharing();
     const builder = screen.getByRole('heading', { name: 'Share Something' }).parentElement!;
@@ -117,7 +141,7 @@ describe('Sharing', () => {
     pick(builder, 'Who', 'net:lan');
     pick(builder, 'Can', 'print');
     pick(builder, 'What', `dev:${SPEAKER}`);
-    await waitFor(() => expect(builder.textContent).toMatch(/sees printing and scanning announcements/));
+    await waitFor(() => expect(builder.textContent).toMatch(/discovery relay passes the names of such devices/));
     fireEvent.click(within(builder).getByRole('button', { name: 'Share' }));
     await applyReviewed();
     expect(router.configs.firewall!.netui_discovery).toMatchObject({ '.type': 'netui_discovery', network: ['iot', 'lan'] });
@@ -159,6 +183,6 @@ describe('Sharing', () => {
       target: 'ACCEPT',
     } as never;
     await openSharing();
-    expect(await screen.findByText(/The discovery relay passes those names/)).toBeTruthy();
+    expect(await screen.findByText(/Discovery Relay add-on passes those names on/)).toBeTruthy();
   });
 });

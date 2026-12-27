@@ -169,7 +169,7 @@ function internetOpen(fw: UciConfig, network?: UciConfig): Check {
           }),
     });
   }
-  return { id: 'wan-zone', label: 'The router and your devices are closed to the internet', findings };
+  return { id: 'wan-zone', label: 'The firewall refuses what the internet starts, except ports you opened (see the Access Map)', findings };
 }
 
 /** The sensitive services a tcp/udp rule or forward for these ports reaches. */

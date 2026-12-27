@@ -476,9 +476,11 @@ function Settings({ c, subnets, dhcp, fw }: { c: Client; subnets: Subnet[]; dhcp
         {waiting && fw && (
           <div class="space-y-3 border-b border-line py-2.5">
             <p class="text-muted">{waitingText(c)}</p>
-            <Button variant="primary" disabled={apply.busy} onClick={() => apply.start(approveOps(fw, [c]), { returnTo: path(c) })}>
-              Approve
-            </Button>
+            {!getSession()?.readOnly && (
+              <Button variant="primary" disabled={apply.busy} onClick={() => apply.start(approveOps(fw, [c]), { returnTo: path(c) })}>
+                Approve
+              </Button>
+            )}
           </div>
         )}
         {approvedHere && fw && !getSession()?.readOnly && (

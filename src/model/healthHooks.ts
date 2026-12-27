@@ -57,7 +57,8 @@ export function useHealthChecks() {
             rootPassword: admin ? root.data : undefined,
             protocol: location.protocol,
             timeServices: clock.data?.running,
-            firmware: firmware.data && !firmware.data.error ? firmwareView(firmware.data) : undefined,
+            // (Right after an upgrade the last job is the upgrade, not a check: nothing to say.)
+            firmware: firmware.data && !firmware.data.error && firmware.data.job?.action !== 'upgrade' ? firmwareView(firmware.data) : undefined,
           }),
     [firewall.data, network.data, network.isLoading, ifaces.data, wireless.data, system.data, upnpd.data, sqm.data, root.data, admin, clock.data, firmware.data],
   );

@@ -31,7 +31,7 @@ async function card() {
 describe('Blocked attempts', () => {
   it('explains counting and turns it on through the review', async () => {
     const c = await card();
-    expect(c.textContent).toMatch(/count the connections it refuses/);
+    expect(c.textContent).toMatch(/keep a list of the connections it refuses/);
     fireEvent.click(within(c).getByRole('button', { name: 'Start Counting' }));
     await applyReviewed();
     expect(router.configs.firewall!.netui_watch).toMatchObject({ '.type': 'netui_watch', enabled: '1' });

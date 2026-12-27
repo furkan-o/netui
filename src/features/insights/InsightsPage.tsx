@@ -103,7 +103,7 @@ function WifiEnvironment() {
           Scan on {failed.ifname} failed: {failed.error.message}
         </Banner>
       )}
-      <LookAlikesCard found={looks.found} dismiss={looks.dismiss} />
+      <LookAlikesCard found={looks.found} unread={looks.unread} dismiss={looks.dismiss} />
       <div class="grid grid-cols-1 gap-4 lg:grid-cols-2">
         {radios.map((r) => (
           <RadioCard key={r.ifname} radio={r} neighbors={neighbors.filter((n) => n.band === r.band)} scanned={!!scan.results.find((s) => s.ifname === r.ifname)?.at} />

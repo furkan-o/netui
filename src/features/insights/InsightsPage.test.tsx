@@ -54,9 +54,9 @@ describe('Insights: look-alike WiFi', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Scan' }));
     const card = (await screen.findByRole('heading', { name: 'Look-Alike WiFi' })).closest('section')!;
     expect(card.textContent).toMatch(/0a:11:22:33:44:66/);
-    expect(card.textContent).toMatch(/easier to join than yours/);
+    expect(card.textContent).toMatch(/no password\. Do not join this one/);
     expect(within(screen.getByRole('table')).getByText('Look-alike')).toBeTruthy();
-    fireEvent.click(within(card).getByRole('button', { name: 'It’s Mine' }));
+    fireEvent.click(within(card).getByRole('button', { name: 'This Is Mine' }));
     await vi.waitFor(() => expect(screen.queryByRole('heading', { name: 'Look-Alike WiFi' })).toBeNull());
   });
 });

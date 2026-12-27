@@ -1,10 +1,11 @@
+import { Link } from 'wouter-preact';
 import { useMemo } from 'preact/hooks';
 import { useBlocked } from '../api/blocked';
 import type { UciConfig } from '../api/types';
 import { getSession } from '../api/ubus';
 import { useApply } from '../api/useApply';
 import type { Place } from '../model/access';
-import { agoLabel, endLabel, groupAttempts, parseBlocked, watchOn, watchOps, type AttemptGroup, type End } from '../model/blocked';
+import { agoLabel, BLOCKED_CAPACITY, endLabel, groupAttempts, parseBlocked, watchOn, watchOps, type AttemptGroup, type End } from '../model/blocked';
 import { displayName, type Client } from '../model/clients';
 import { networkLabel, type Subnet } from '../model/network';
 import { IconBlock } from './icons';
@@ -25,18 +26,31 @@ function focusName(focus: Place, clients: Client[]): string {
   return 'this router';
 }
 
+function Who({ e }: { e: End }) {
+  // A device's name opens its panel: that is where it can be blocked.
+  return e.kind === 'device' ? (
+    <Link href={`/clients/${e.client.mac}`} class="font-medium hover:underline">
+      {endLabel(e)}
+    </Link>
+  ) : (
+    <span class="font-medium">{endLabel(e)}</span>
+  );
+}
+
 function Row({ g }: { g: AttemptGroup }) {
   return (
     <li class="flex items-start gap-3 px-5 py-2.5">
-      <IconBlock size={15} class="mt-0.5 shrink-0 text-bad" />
+      <IconBlock size={15} class="mt-0.5 shrink-0 text-muted" />
       <span class="min-w-0 flex-1">
-        <span class="font-medium">{endLabel(g.from)}</span> tried to reach <span class="font-medium">{endLabel(g.to)}</span>
+        <Who e={g.from} /> tried to reach <Who e={g.to} />
         <span class="block text-xs text-muted">
           {g.services.slice(0, 3).join(', ')}
           {g.services.length > 3 && ` and ${g.services.length - 3} more`} · last {agoLabel(g.agoS)}
         </span>
       </span>
-      <span class="shrink-0 tabular-nums font-medium">{g.count.toLocaleString()}×</span>
+      <span class="shrink-0 tabular-nums font-medium" title="Refused attempts, retries included">
+        {g.count.toLocaleString()}×
+      </span>
     </li>
   );
 }
@@ -62,7 +76,9 @@ export function BlockedAttempts({
   const readOnly = !!getSession()?.readOnly;
   const on = watchOn(fw);
   const q = useBlocked(on);
-  const groups = useMemo(() => (q.data ? groupAttempts(parseBlocked(q.data), clients, subnets) : []), [q.data, clients, subnets]);
+  const attempts = useMemo(() => (q.data ? parseBlocked(q.data) : []), [q.data]);
+  const groups = useMemo(() => groupAttempts(attempts, clients, subnets), [attempts, clients, subnets]);
+  const full = attempts.length >= BLOCKED_CAPACITY - 8;
   const shown = focus ? groups.filter((g) => touches(g.from, focus) || touches(g.to, focus)) : groups;
   const limit = compact ? 5 : 12;
   const where = focus ? focusName(focus, clients) : undefined;
@@ -72,9 +88,9 @@ export function BlockedAttempts({
     body = (
       <div class={compact ? '' : 'px-5 py-4'}>
         <p class="text-muted">
-          The firewall can count the connections it refuses between your networks, and to the router: which device tried
-          to reach what, and how often, for the last week. It shows that keeping networks apart works, and points out a
-          device that pokes around where it should not.
+          The firewall can keep a list of the connections it refuses between your networks and to the router: which device
+          tried to reach what, and how often, over the last week. It lets you see that a group really is walled off, and notice
+          a device that keeps trying things it has no reason to.
         </p>
         {!readOnly && (
           <Button class="mt-3" disabled={apply.busy} onClick={() => void apply.start(watchOps(fw, true))}>
@@ -98,7 +114,21 @@ export function BlockedAttempts({
           ))}
         </ul>
         {shown.length > limit && <p class="px-5 py-2 text-xs text-muted">And {shown.length - limit} more.</p>}
+        {full && (
+          <p class="px-5 py-2 text-xs text-warn">
+            The list is full: one device tried a great many things, and newer attempts are not being added. Stop counting and
+            start again to clear it.
+          </p>
+        )}
         {q.data.partial && <p class="px-5 py-2 text-xs text-muted">Only the first part of the list could be read.</p>}
+        {!compact && (
+          <p class="border-t border-line px-5 py-3 text-xs text-muted">
+            Refused attempts, retries included. A few are normal: gadgets look around for other devices by themselves. Many
+            tries at file sharing, remote desktop or the router’s sign-in from a device with no reason for them are worth a
+            look: click the device to open it, where you can block it. Not on this list: devices talking within one network,
+            and anything the firewall drops without an answer. The list starts over when the router restarts.
+          </p>
+        )}
       </>
     );
   }

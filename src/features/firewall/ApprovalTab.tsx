@@ -4,6 +4,7 @@ import type { UciConfig } from '../../api/types';
 import { getSession } from '../../api/ubus';
 import { useApply } from '../../api/useApply';
 import { approvalNetworkOps, approveOps, normalizeApproval, waitingDevices } from '../../model/approval';
+import { vendorLabel } from '../../lib/oui';
 import { displayName, frameMac, type Client } from '../../model/clients';
 import { blockOps } from '../../model/firewall';
 import { networkLabel, type Subnet } from '../../model/network';
@@ -33,11 +34,22 @@ export function ApprovalTab({ fw, subnets, clients }: { fw: UciConfig; subnets: 
     <div class="space-y-4">
       <Card title="New Devices Wait for Approval">
         <p class="text-muted">
-          On the networks you choose, a device the router has not seen before gets an address and nothing else: no
-          internet, no other networks, and no other devices the router connects itself, until you approve it here or in
-          its panel. Everything connected now is approved when you switch it on, so nothing stops working. Good for your
-          main network; leave it off where guests come and go.
+          On the networks you switch on here, a device the router has never seen has to wait until you approve it. Everything
+          connected at the moment you switch it on is approved, so nothing stops working. Good for your main network; leave it
+          off where guests come and go.
         </p>
+        <dl class="mt-3 grid gap-x-4 gap-y-1.5 sm:grid-cols-[auto_1fr]">
+          <dt class="font-medium">A waiting device gets</dt>
+          <dd class="text-muted">an address, name lookups and the time, so it shows up here.</dd>
+          <dt class="font-medium">It does not get</dt>
+          <dd class="text-muted">the internet, your other networks, or the router’s settings.</dd>
+          <dt class="font-medium">On the same network</dt>
+          <dd class="text-muted">
+            the router keeps it from devices it passes traffic for: between WiFi and cable, and between different WiFi names or
+            bands. It cannot stop what never passes through it: devices on the same WiFi name and band, behind the same access
+            point, switch or repeater, and on most routers two devices on the router’s own cable ports.
+          </dd>
+        </dl>
         <div class="mt-2 divide-y divide-line">
           {local.map((s) => {
             const on = approval.networks.includes(s.network);
@@ -55,9 +67,9 @@ export function ApprovalTab({ fw, subnets, clients }: { fw: UciConfig; subnets: 
           })}
         </div>
         <p class="mt-2 text-xs text-muted">
-          A waiting device can still reach devices on the same WiFi band of this router, or on the same access point: the
-          radio and the access point connect those directly, without the router. A phone that picks a new private address
-          for your WiFi (after forgetting it) counts as new.
+          Approve from a device that is already approved: a waiting device cannot open netui. A phone that changes its private
+          WiFi address (after forgetting your WiFi, or by itself every so often) counts as new. Devices behind an approved
+          repeater are never held: the router sees only the repeater.
         </p>
       </Card>
 
@@ -73,7 +85,7 @@ export function ApprovalTab({ fw, subnets, clients }: { fw: UciConfig; subnets: 
                   <span class="min-w-0 flex-1">
                     <span class="block truncate font-medium">{displayName(c)}</span>
                     <span class="block text-xs text-muted">
-                      {networkLabel(c.network!)} · {c.ip ?? 'no address yet'} · {c.mac}
+                      {[vendorLabel(c.mac) ?? (c.randomMac ? 'A phone or tablet using a private WiFi address' : 'Maker unknown'), networkLabel(c.network!), c.ip ?? 'no address yet', c.mac].join(' · ')}
                     </span>
                   </span>
                   {!readOnly && (
@@ -89,6 +101,10 @@ export function ApprovalTab({ fw, subnets, clients }: { fw: UciConfig; subnets: 
                 </li>
               ))}
             </ul>
+            <p class="border-t border-line px-5 py-3 text-xs text-muted">
+              Approve only what you recognize (did someone just bring a new phone or gadget?). Not sure? Block does no harm: you
+              can unblock it under Blocked Devices.
+            </p>
             {waiting.length > 1 && !readOnly && (
               <div class="flex justify-end border-t border-line px-5 py-3">
                 <Button disabled={apply.busy} onClick={() => void apply.start(approveOps(fw, waiting), plan)}>

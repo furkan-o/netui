@@ -36,11 +36,15 @@ const WEAK = /^(Open|WEP|WPA)$/;
 export function lookAlikes(neighbors: Neighbor[], ours: { ssid: string; security: Security }[], known: string[], dismissed: string[] = []): LookAlike[] {
   const names = new Map(ours.filter((w) => w.ssid).map((w) => [w.ssid, w]));
   const out: LookAlike[] = [];
+  const seen = new Set<string>();
   for (const n of neighbors) {
+    // (Two of our radios can hear the same one.)
+    if (seen.has(n.bssid.toLowerCase())) continue;
     const mine = n.ssid ? names.get(n.ssid) : undefined;
     if (!mine || n.mesh) continue;
     if (dismissed.includes(n.bssid.toLowerCase())) continue;
     if (known.some((k) => sameRadio(k, n.bssid))) continue;
+    seen.add(n.bssid.toLowerCase());
     out.push({ neighbor: n, ssid: n.ssid!, weaker: WEAK.test(n.security) && mine.security !== 'none' });
   }
   return out.sort((a, b) => Number(b.weaker) - Number(a.weaker) || b.neighbor.signal - a.neighbor.signal);

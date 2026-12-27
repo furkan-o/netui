@@ -396,99 +396,96 @@ your WiFi keeps it as long as it does not forget the network.
 
 **Split Up My Network** (on the **Networks** page, and suggested on the
 Dashboard when gadgets share a network with your computers) does the whole job
-in four steps. Pick groups: *Smart Home* (TVs, speakers, plugs: online, and
-your own devices can use them, but they cannot look around your network),
-*Cameras* (inside the house only: you can watch them, they cannot reach the
-internet), *Guests* (internet only, not even each other) and *Work* (internet
-only, kept apart both ways). netui then suggests where each device goes from
-its name and maker; change any it got wrong. Give the WiFi a name (each group
-gets "<name> Guests" and so on) and check the passwords; netui can also move a
-wired device alone on a port with its port, make new devices wait for
-approval and count blocked attempts. One review later the networks, their
-WiFi, firewall and shares are in place. Last, move the devices: a QR code
-signs a phone in to its group's WiFi, a wired device needs its cable plugged
-in again, and the Access Map already checks each network against what it is
-for.
+in four steps. Pick groups:
+
+- *Smart Home*: TVs, speakers, plugs. Online, and your own devices can control
+  them, but they cannot start anything with your devices.
+- *Cameras*: for cameras you watch at home or record to a recorder. You can
+  reach them; they cannot reach the internet. A camera or doorbell that works
+  through its maker's phone app needs the internet and stops working here: put
+  those in Smart Home. This group is never switched on for you.
+- *Guests*: internet only; on WiFi not even each other.
+- *Work*: internet only, kept apart both ways.
+
+netui then suggests where each device goes from its name and maker; change any
+it got wrong. A network you already made for one of these (an "IoT" network,
+say) is used as it is. Give the WiFi a name (each group gets "<name> Guests"
+and so on) and check the passwords. If your phone should still find the TV
+after the split, install the **Discovery Relay** on that step. netui can also
+move a wired device that is alone on one of the router's ports with its port,
+make new devices wait for approval and count blocked attempts.
+
+After one review the networks, their WiFi, firewall and shares are in place,
+and WiFi restarts once. **Devices do not move by themselves**: the last page
+shows each new WiFi with a code a phone can scan, and says what to do with
+each device (join the new WiFi on it, or pull its cable out and push it back
+in). Until a device moves it keeps working where it was. To go back, undo the
+change under **Change History**.
 
 **Sharing** lets one network (or one device) use something on another
 without opening everything: *Guests can cast and stream to Living room TV*,
 *IoT can print and scan on Office printer*. Pick who, what they can do
 (cast and stream, print and scan, open shared folders, or everything) and
 which device or network; netui writes one firewall rule and says it back as a
-sentence. A device that is shared gets a fixed address so the rule keeps
-pointing at it. **Can this reach that?** at the top answers the question for
-any two devices or networks, with the reasons, and offers a share where the
-answer is no.
+sentence. A share works one way: the other side can answer, but cannot start
+anything itself. Casting needs many kinds of connection, so that share opens
+all of them to the one device. A device that is shared gets a fixed address so
+the rule keeps pointing at it. **Can this reach that?** at the top answers the
+question for any two devices or networks, with the reasons, and offers a share
+where the answer is no. It reads the firewall's settings; it is not a live
+test.
 
 Apps find TVs, speakers and printers by name, and those names stay on their
-own network. The **Discovery Relay** add-on (about 0.4 MB) passes them on for
-your shares, only the kinds each share needs (casting, printing, folders) and
-only between the networks involved. Who may actually connect is still decided
-by the shares. Some TVs and older streaming boxes are found another way
-(SSDP) that the relay does not pass; use the device's address in the app if it
-does not show up.
+own network. The **Discovery Relay** add-on (about 0.4 MB) passes them on:
+only the kinds your shares need (casting, printing, folders), and only between
+networks that take part in a share. Every such network sees those names; who
+can connect is still decided by the shares alone. It covers what most phones
+and computers use. A few TVs and streaming boxes are found another way that
+the relay does not pass: type the device's address in the app if it does not
+show up.
 
-**New Devices** keeps a device the router has never seen off your network
-until you say so. Switch it on for a network (your main one, say; leave it
-off where guests come and go): everything connected at that moment is
-approved, so nothing stops working. After that, a new device gets an address
-and nothing else, no internet, no other networks and no other devices the
-router connects itself, until you press **Approve**, here, in its panel under
-**Client Devices**, or from the banner on the Dashboard. **Block** keeps it out
-for good. A waiting device can still reach devices on the same WiFi band of
-this router or on the same access point (the radio and the access point
-connect those directly), and a phone that picks a new private
-address for your WiFi after forgetting it counts as new.
+**New Devices** makes a device the router has never seen wait until you say
+so. Switch it on for a network (your main one, say; leave it off where guests
+come and go): everything connected at that moment is approved, so nothing
+stops working. After that, a new device gets an address and name lookups and
+nothing more: no internet, none of your other networks, and not the router's
+settings, until you press **Approve**, in that tab, in its panel under
+**Client Devices**, or from the banner on the Dashboard. **Block** keeps it
+out for good. Approve from a device that is already approved: a waiting
+device cannot open netui.
 
-**Access Map** (the last tab) shows who can reach what. Pick a network or a
-device: what can reach it is on the left, what it can reach is on the right.
+On its own network the router also keeps a waiting device from devices whose
+traffic it passes itself: between WiFi and cable, and between different WiFi
+names or bands. It cannot stop what never passes through it: devices on the
+same WiFi name and band, behind the same access point, switch or repeater, and
+on most routers two devices plugged into the router's own ports. A phone that
+changes its private WiFi address counts as new, and devices behind an approved
+repeater are never held. This is a second line of defense; the WiFi password
+stays the first.
 
-![The Access Map for a home server: open to the internet on one port, closed to the other networks](screenshots/access-map.png)
+**Open to the Internet**, at the top of the Access Map, lists everything on
+any of your networks that the internet can start a connection to: the router's
+own services, each device a port forward or the DMZ opens, ports devices
+opened for themselves, and whole networks a rule opens (over IPv6, say), with
+the services attackers try first marked in red. It is read from the settings,
+not tested from outside. Click a line to see it on the map. When UPnP lets
+every device ask for ports, it says so: under **Internet → UPnP**, **Who may
+open ports** can limit that to chosen devices (the game console, say), each
+kept on a fixed address. Ports you forwarded yourself stay as they are.
 
-Arrows point the way a connection starts; replies always come back. A thick
-line means everything, a thin one some services (named, like *DNS, DHCP* or
-*Port 22*), orange means open to the internet, and grey dashes mean blocked.
-Click an arrow for the rules behind it, with a button to the tab where each
-one is changed. Devices on the same network reach each other directly, past
-the firewall: the map shows them as *Other … devices*, *Not filtered*. With
-WiFi client isolation on, devices on the same WiFi band of one router are kept
-apart (wired devices, the other band and other access points still get
-through), and the map counts how many can still reach the device.
-
-For a network, **Checks** compares the firewall with what the network is for:
-*Trusted*, *Isolated servers* (a "DMZ": your other networks can manage the
-servers, the internet reaches only the ports you forwarded, and the servers
-cannot reach back), *Guests* (internet only), *Work* (internet only, and
-closed both ways: nothing at home reaches it either), *Kids* (the family
-content filter on, with plain DNS to other servers blocked), *Smart home*
-(trusted networks control the devices; they cannot reach back), *No internet*
-(cameras and anything that should work inside the house only) and, for a VPN
-server's network, *Remote access* (what someone on the VPN gets). Nothing
-is checked until you choose, and nothing is assumed from a network's name.
-The same goes for which of your other networks count as trusted: only the
-ones you marked. A gap, such as a server
-network that can open the router's settings page, comes with a button that
-closes it, through the usual review. Ports open to anyone that attackers try
-first (remote desktop, file sharing, databases) are pointed out, and so are
-port forwards that never apply because an earlier one takes the port.
-
-**Open to the Internet**, at the top of the Access Map, lists everything the
-internet can reach: the router's own services, each device a port forward or
-the DMZ opens, and whole networks a rule opens (over IPv6, say), with the
-services attackers try first marked in red. Click one to see it on the map.
-When UPnP lets every device open ports by itself, it says so: under
-**Internet → UPnP**, **Who may open ports** can limit that to chosen devices
-(the game console, say), each kept on a fixed address.
-
-**Blocked Attempts**, below the map, counts what the firewall refused: *Doorbell
-camera (IoT) tried to reach NAS (LAN), 37 times, file sharing, last 2 min ago*.
+**Blocked Attempts**, below the map, lists what the firewall refused: *Doorbell
+camera (IoT) tried to reach NAS (LAN), 37×, file sharing, last 2 min ago*.
 It is off until you press **Start Counting** (a change you review like any
-other). Each attempt is kept for a week after the last one, and only
+other). Each entry is kept for a week after its last attempt, and only
 connections that start on your own networks count (scans from the internet
-would drown them out). It shows that keeping a network apart works, and it
-points out a device that pokes around where it has no business. The same list,
-for one device, is on its **Access** tab under **Client Devices**. A zone or
-rule set to *drop* rather than *reject* is not counted.
+would drown them out). A few attempts are normal: gadgets look around for
+other devices by themselves. Many tries at file sharing, remote desktop or the
+router's sign-in from a device with no reason for them are worth a look: click
+the device to open its panel, where you can block it. Not on the list: devices
+talking within one network, and anything a rule drops without answering. The
+list starts over when the router restarts, and holds about a thousand
+entries. The same list, for one device, is on its **Access** tab under
+**Client Devices**.
 
 Below the map, **Who Can Start Connections** lists every network against
 every other. With many networks, ones that behave exactly alike fold into one
@@ -822,12 +819,12 @@ gone:
 - **Topology:** who is connected where, at a glance.
 - **Insights → WiFi Environment:** how busy each WiFi channel is and which
   neighboring networks use it. Use **Scan** and follow the suggestion if
-  your channel is crowded. A scan also finds **look-alike WiFi**: a network
-  nearby with the name of yours, from a radio that is not this router's or
-  one of your access points' (phones join a name they know by themselves, so
-  a copy can see what they send). An open copy is the one to worry about. If
-  it is yours after all (a repeater netui does not manage), mark it **It's
-  Mine**.
+  your channel is crowded. A scan also points out **look-alike WiFi**: a
+  radio nearby that uses the name of your WiFi and is not this router's or
+  one of your access points'. Often it is a neighbor with the same name, or a
+  repeater of yours netui does not manage (mark that **This Is Mine**). Your
+  devices keep using your own router; just do not join a copy that has no
+  password, and if one stays, a less common WiFi name ends the confusion.
 - **Insights → Traffic:** what is using your connection right now.
 - **Insights → Usage History:** how much each device and each application
   used this month and in earlier months. Turn on **Keep history across

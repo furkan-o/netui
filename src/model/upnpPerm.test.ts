@@ -33,6 +33,11 @@ describe('UPnP permissions', () => {
     expect(upnpPermissions(c)).toEqual({ mode: 'chosen', devices: [{ section: 'netui_upnp_1', ip: '192.168.1.20', name: 'game-console' }] });
   });
 
+  it('reads "chosen" with nobody chosen as that, not as everyone', () => {
+    const c = applied(upnpPermissionOps(cfg(), 'chosen', []));
+    expect(upnpPermissions(c)).toEqual({ mode: 'chosen', devices: [] });
+  });
+
   it('goes back to everyone', () => {
     const chosen = applied(upnpPermissionOps(cfg(), 'chosen', [{ ip: '192.168.1.20', name: 'game-console' }]));
     const back = applied([...upnpPermissionOps(cfg(), 'chosen', [{ ip: '192.168.1.20', name: 'x' }]), ...upnpPermissionOps(chosen, 'everyone', [])]);

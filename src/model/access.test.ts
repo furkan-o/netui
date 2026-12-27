@@ -848,7 +848,7 @@ describe('a VPN server zone that masquerades', () => {
     ]);
     const why = pathBetween(INTERNET, net('lan'), { ...c, fw: wwan }).why.map((y) => y.text);
     expect(why).toContain('The internet (WWAN) is allowed to start connections to LAN.');
-    expect(why).toContain('Everything else is blocked: no forwarding from the internet to LAN.');
+    expect(why).toContain('Everything else is blocked: the internet has no permission to start connections to LAN.');
     // The reason that leads, and the one the check quotes, is the one that opens it.
     expect(why[0]).toBe('The internet (WWAN) is allowed to start connections to LAN.');
     const inbound = isolationChecks('lan', 'trusted', { ...c, fw: wwan }).find((k) => k.id === 'inbound')!;

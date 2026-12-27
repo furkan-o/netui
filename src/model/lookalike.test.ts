@@ -37,6 +37,11 @@ describe('look-alike WiFi', () => {
     ]);
   });
 
+  it('lists a copy once when two of our radios hear it', () => {
+    const twice = [n('02:11:22:33:44:55', 'Home'), n('02:11:22:33:44:55', 'Home', 'WPA2', { radio: 'phy0-ap0' })];
+    expect(lookAlikes(twice, ours, [])).toHaveLength(1);
+  });
+
   it('leaves out mesh nodes and what was marked as ours', () => {
     expect(lookAlikes([n('02:11:22:33:44:55', 'Home', 'WPA3', { mesh: true })], ours, [])).toEqual([]);
     expect(lookAlikes([n('02:11:22:33:44:55', 'Home')], ours, [], ['02:11:22:33:44:55'])).toEqual([]);

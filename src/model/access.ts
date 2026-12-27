@@ -1067,7 +1067,7 @@ function policyText(c: PolicyCell, src: End, dest: End, sz: Zone, dz: Zone | und
     case 'forwarding':
       return allow
         ? `${s} is allowed to start connections to ${dz?.internet ? `the internet${dz.name !== 'wan' ? ` (${networkLabel(dz.networks[0] ?? dz.name)})` : ''}` : (dz ? networkLabel(dz.networks[0] ?? dz.name) : dest.label)}.`
-        : `Everything else is blocked: no forwarding from ${s.replace(/^The internet/, 'the internet')} to ${dz?.internet ? 'the internet' : dest.label}.`;
+        : `Everything else is blocked: ${s.replace(/^The internet/, 'the internet')} has no permission to start connections to ${dz?.internet ? 'the internet' : dest.label}.`;
     case 'default':
       return allow ? 'The firewall’s default forward policy allows it.' : 'The firewall’s default forward policy blocks it.';
   }

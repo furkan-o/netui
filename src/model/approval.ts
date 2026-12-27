@@ -1,7 +1,10 @@
 // New devices wait for approval: on chosen networks a device netui has not
-// seen approved gets an address, names and the time from the router and
-// nothing else (no internet, no other networks, no other devices the router
-// bridges) until someone approves it.
+// seen approved gets an address, names and the time from the router, and no
+// internet, no other networks and none of the router's other services until
+// someone approves it. On its own network the router also keeps it from
+// devices whose traffic passes through the router itself (WiFi to cable,
+// one WiFi name or band to another); what the radio or a switch passes on
+// by itself is out of its reach, and the UI says so.
 //
 // One `netui_approval` section in the firewall config (fw4 ignores the type):
 // `list network` (where it applies) and `list mac` (who is approved, any
@@ -101,5 +104,5 @@ export function unapproveOps(fw: UciConfig, c: Client): UciOp[] {
 /** What a waiting device can and cannot do, for its panel and the Access Map. */
 export function waitingText(c: Client): string {
   const net = c.network ? networkLabel(c.network) : 'its network';
-  return `New on ${net} and waiting for approval: it gets an address from the router and nothing else (no internet, no other devices) until you approve it.`;
+  return `New on ${net} and waiting for approval: it gets an address and can look up names, but has no internet, cannot reach your other networks and cannot open the router’s settings until you approve it.`;
 }

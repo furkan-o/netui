@@ -53,6 +53,9 @@ describe('parsing', () => {
       { src: '192.168.10.5', dst: '192.168.1.50', proto: 'udp', port: 137, count: 9, agoS: 259200 },
     ]);
     expect(parseBlockedSet(EMPTY)).toEqual([]);
+    // Cut short by the size limit (no closing brace): what was read still counts, the torn last element does not.
+    const cut = V4.slice(0, V4.indexOf('udp . 137') + 6);
+    expect(parseBlockedSet(cut).map((x) => x.port)).toEqual([22, 445]);
     expect(parseBlocked({ on: true, partial: false, v4: V4, v6: V6 })).toHaveLength(4);
   });
 });

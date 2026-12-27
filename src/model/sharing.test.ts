@@ -87,7 +87,7 @@ describe('discovery relay', () => {
     expect(fw.netui_mdns_lan).toBeUndefined();
     // The firewall script that writes the relay's config runs from the include.
     expect(fw.netui_limits).toMatchObject({ '.type': 'include', type: 'script', path: '/usr/share/netui/limits.sh' });
-    expect(plan.notes.join(' ')).toMatch(/sees printing and scanning announcements/);
+    expect(plan.notes.join(' ')).toMatch(/discovery relay passes the names of such devices/);
   });
 
   it('adds services with a second share and removes everything with the last', () => {
@@ -120,7 +120,7 @@ describe('discovery relay', () => {
   it('says devices may not find each other without the relay, and leaves it alone', () => {
     const p = planShare({ verb: 'cast', src: net('iot'), dest: dev(tv) }, ctx());
     if (!p.ok) throw new Error(p.error);
-    expect(p.notes.join(' ')).toMatch(/discovery relay is installed/);
+    expect(p.notes.join(' ')).toMatch(/install the discovery relay/);
     expect(p.ops.some((o) => 'section' in o ? o.section === 'netui_discovery' : o.name === 'netui_discovery')).toBe(false);
   });
 
@@ -165,7 +165,7 @@ describe('planShare', () => {
       values: { mac: ['AA:00:00:00:00:02'], ip: '192.168.1.110' },
     });
     expect(p.notes.join(' ')).toMatch(/keeps the address 192.168.1.110/);
-    expect(p.notes.join(' ')).toMatch(/discovery stays within each network/);
+    expect(p.notes.join(' ')).toMatch(/may not find it by themselves/);
     // Casting has no port list and leaves the protocol at fw4's tcp+udp.
     expect(p.ops[0]).toMatchObject({ values: expect.not.objectContaining({ proto: expect.anything() }) });
   });
@@ -174,7 +174,7 @@ describe('planShare', () => {
     const p = planShare({ verb: 'cast', src: dev(phone), dest: dev(tv) }, ctx());
     if (!p.ok) throw new Error(p.error);
     expect(p.ops[0]).toMatchObject({ values: { src: 'iot', src_mac: ['7A:00:00:00:00:05'] } });
-    expect(p.notes[0]).toMatch(/private address that can change/);
+    expect(p.notes[0]).toMatch(/private WiFi address \(a random hardware address\) that can change/);
   });
 
   it('numbers shares and reads them back', () => {

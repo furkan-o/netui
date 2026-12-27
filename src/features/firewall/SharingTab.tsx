@@ -12,6 +12,7 @@ import {
   discoveryFor,
   discoveryOf,
   partyLabel,
+  partyNetwork,
   planShare,
   removeShareOps,
   sharesOf,
@@ -101,19 +102,38 @@ const ANSWER: Record<Level, { label: string; tone: 'ok' | 'warn' | 'bad' | 'neut
   unknown: { label: 'Can’t tell', tone: 'neutral' },
 };
 
-/** The answer in one sentence; the Access Map's reasons follow it. */
-function lead(p: Path, from: string, to: string): string {
+/** A rule or share that opens everything, but is written for one address family. */
+const WHOLE = /^Everything \((IPv4|IPv6)\)$/;
+
+/** Yes / Partly / No, as people ask it: an IPv4-only "everything" is a yes for a home. */
+function verdict(p: Path): { label: string; tone: 'ok' | 'warn' | 'bad' | 'neutral' } {
+  if (p.level === 'some' && WHOLE.test(p.label)) return { label: 'Yes', tone: 'ok' };
+  return ANSWER[p.level];
+}
+
+/** The answer in one sentence; the Access Map's reasons follow it where they add something. */
+function lead(p: Path, from: string, to: string, nets: { from?: string; to?: string }): string {
   switch (p.level) {
     case 'same':
-      return `${from} and ${to} are on the same network.`;
+      return `${from} and ${to} are on the same network and connect directly.`;
     case 'all':
-      return `${from} can reach everything on ${to}.`;
-    case 'some':
-      return `${from} can reach ${to} in part: ${p.label}.`;
+      return `${from} can connect to ${to} in every way.`;
+    case 'some': {
+      const whole = WHOLE.exec(p.label);
+      if (whole) {
+        return whole[1] === 'IPv4'
+          ? `${from} can connect to ${to} in every way (over IPv4, the kind of address home devices use with each other).`
+          : `${from} can connect to ${to} in every way, over IPv6 only.`;
+      }
+      return `${from} can connect to ${to} only for: ${p.label}.`;
+    }
     case 'none':
-      return p.held ? `${from} cannot reach ${to} right now.` : `${from} cannot start connections to ${to}.`;
+      if (p.held) return `${from} cannot connect to ${to} right now.`;
+      return p.decided === 'policy' && nets.from && nets.to
+        ? `${from} cannot connect to ${to}: ${nets.from} is kept apart from ${nets.to}.`
+        : `${from} cannot connect to ${to}.`;
     default:
-      return `netui cannot tell whether ${from} can reach ${to}.`;
+      return `netui cannot tell whether ${from} can connect to ${to}.`;
   }
 }
 
@@ -135,14 +155,21 @@ function ReachCheck({
   const a = src && dest ? placeOf(src) : undefined;
   const b = src && dest ? placeOf(dest) : undefined;
   const path = a && b && from !== to ? pathBetween(a, b, ctx) : undefined;
-  const answer = path && ANSWER[path.level];
-  const fixable = !!path && (path.level === 'none' || path.level === 'some') && !path.held;
+  const answer = path && verdict(path);
+  // A share adds something only where not everything is open yet.
+  const fixable = !!path && !path.held && (path.level === 'none' || (path.level === 'some' && !WHOLE.test(path.label)));
+  const netOf = (p: Party | undefined) => {
+    const n = p && partyNetwork(p, share);
+    return n ? networkLabel(n) : undefined;
+  };
+  // The plain sentence already says why a pair kept apart by its networks cannot connect.
+  const reasons = path ? (path.level === 'none' && path.decided === 'policy' && !path.held ? path.why.slice(1) : path.why) : [];
 
   return (
     <Card title="Can this reach that?">
       <p class="text-muted">
-        Pick two devices or networks to see whether the first can open connections to the second, and why. Replies
-        always get back.
+        Pick two devices or networks to see whether the first can connect to the second, and why. The answer is read from the
+        firewall’s settings; it is not a live test.
       </p>
       <div class="mt-2 grid gap-x-4 sm:grid-cols-2">
         <PartySelect label="From" value={from} onChange={setFrom} options={options} />
@@ -151,32 +178,35 @@ function ReachCheck({
       {path && answer && (
         <div
           role="status"
-          class={cx('mt-3 rounded-xl border px-4 py-3', answer.tone === 'ok' ? 'border-ok' : answer.tone === 'bad' ? 'border-bad' : 'border-line')}
+          class={cx('mt-3 rounded-xl border px-4 py-3', answer.tone === 'ok' ? 'border-ok' : answer.tone === 'bad' ? 'border-line' : 'border-line')}
         >
           <div class="flex items-start gap-3">
-            <span class={cx('mt-0.5', answer.tone === 'ok' ? 'text-ok' : answer.tone === 'bad' ? 'text-bad' : 'text-warn')}>
+            <span class={cx('mt-0.5', answer.tone === 'ok' ? 'text-ok' : answer.tone === 'bad' ? 'text-muted' : 'text-warn')}>
               {answer.tone === 'ok' ? <IconCheckCircle size={18} /> : <IconBlock size={18} />}
             </span>
             <div class="min-w-0 flex-1">
               <p>
-                <Pill tone={answer.tone}>{answer.label}</Pill>{' '}
-                <span class="ml-1">{lead(path, partyLabel(src!, share), partyLabel(dest!, share))}</span>
+                <Pill tone={answer.tone === 'bad' ? 'neutral' : answer.tone}>{answer.label}</Pill>{' '}
+                <span class="ml-1">{lead(path, partyLabel(src!, share), partyLabel(dest!, share), { from: netOf(src), to: netOf(dest) })}</span>
               </p>
-              {path.why.length > 0 && (
+              {reasons.length > 0 && (
                 <ul class="mt-2 list-disc space-y-1 pl-5 text-muted">
-                  {path.why.slice(0, 4).map((w) => (
+                  {reasons.slice(0, 4).map((w) => (
                     <li key={w.text}>{w.text}</li>
                   ))}
                 </ul>
               )}
               {fixable && !getSession()?.readOnly && (
-                <div class="mt-3 flex flex-wrap gap-2">
-                  {VERB_ORDER.map((v) => (
-                    <Button key={v} onClick={() => onFix(src!, dest!, v)}>
-                      Let {partyLabel(src!, share)} {VERBS[v].phrase.replace(/ (to|on)$/, '')}
-                    </Button>
-                  ))}
-                </div>
+                <>
+                  <p class="mt-3 text-xs text-muted">Want it to? Share just what is needed:</p>
+                  <div class="mt-1.5 flex flex-wrap gap-2">
+                    {VERB_ORDER.map((v) => (
+                      <Button key={v} onClick={() => onFix(src!, dest!, v)}>
+                        Let {partyLabel(src!, share)} {VERBS[v].phrase.replace(/ (to|on)$/, '')}
+                      </Button>
+                    ))}
+                  </div>
+                </>
               )}
             </div>
           </div>
@@ -257,14 +287,17 @@ export function SharingTab({
 
       <Card title="Sharing Between Networks" flush>
         <p class="px-5 pt-4 text-muted">
-          Networks keep to themselves unless their policies say otherwise. Share one device or network with another for
-          just what is needed, for example guests casting to the living room TV.
+          Networks keep to themselves unless their policies say otherwise. A share lets one device or network connect to
+          another for just what is needed, for example guests casting to the living room TV. It works one way: the other side
+          can answer, but cannot start anything itself.
         </p>
         {packages.data && !relay && needsRelay && !readOnly && (
           <div class="px-5 pt-3">
             <AddonMissing addon="discovery">
-              Apps find TVs, speakers and printers by name only on their own network. The discovery relay passes those
-              names to the networks you share with.
+              Sharing lets devices connect, but apps look for TVs, speakers and printers only on their own network. The
+              Discovery Relay add-on passes those names on, so they show up in apps. Every network that takes part in a share
+              sees the names; who can connect is still decided by the shares alone. A few TVs and streaming boxes are found
+              another way and may still need their address typed in.
             </AddonMissing>
           </div>
         )}
@@ -306,7 +339,7 @@ export function SharingTab({
                     onClick={() => void apply.start(removeShareOps(s, share, relay), PLAN)}
                     disabled={apply.busy}
                   >
-                    <IconTrash size={14} /> Stop
+                    <IconTrash size={14} /> Stop Sharing
                   </Button>
                 )}
               </li>

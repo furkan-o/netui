@@ -47,7 +47,10 @@ export function UpnpAccess({ cfg, networks }: { cfg: UciConfig; networks: string
       <div class="flex flex-wrap items-center justify-between gap-3">
         <div>
           <div>Who may open ports</div>
-          <div class="text-xs text-muted">Only the game console, say: a hacked gadget then cannot open your network to the internet.</div>
+          <div class="text-xs text-muted">
+            Chosen devices is the safer choice: only the ones you pick (a game console, say) can ask the router to open ports for
+            them, and a hacked gadget cannot. Ports you forwarded yourself stay as they are.
+          </div>
         </div>
         <Segmented
           label="Who may open ports"

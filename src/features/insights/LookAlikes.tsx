@@ -22,9 +22,10 @@ function loadMine(): string[] {
   }
 }
 
-export function useLookAlikes(neighbors: Neighbor[], gatewayBssids: string[]): { found: LookAlike[]; dismiss: (bssid: string) => void } {
+export function useLookAlikes(neighbors: Neighbor[], gatewayBssids: string[]): { found: LookAlike[]; unread: number; dismiss: (bssid: string) => void } {
   const wireless = useUci('wireless').data;
-  const ours = wireless ? normalizeWifi(wireless).wlans.map((w) => ({ ssid: w.ssid, security: w.security })) : [];
+  // (Only WiFi that is on: a switched-off leftover with a common name would flag every neighbor using it.)
+  const ours = wireless ? normalizeWifi(wireless).wlans.filter((w) => w.enabled).map((w) => ({ ssid: w.ssid, security: w.security })) : [];
   const [mine, setMine] = useState(loadMine);
   const first = lookAlikes(neighbors, ours, gatewayBssids, mine);
   const aps = useManagedDevices(false).data ?? [];
@@ -34,9 +35,14 @@ export function useLookAlikes(neighbors: Neighbor[], gatewayBssids: string[]): {
       .map((d) => ({ queryKey: deviceKeys.radios(d.mac), queryFn: () => fetchDeviceRadios(d.mac), enabled: first.length > 0, staleTime: 60_000, retry: false })),
   });
   const apBssids = radios.flatMap((q) => q.data?.map((r) => r.info.bssid).filter((b): b is string => !!b) ?? []);
-  const found = first.length ? lookAlikes(neighbors, ours, [...gatewayBssids, ...apBssids], mine) : first;
+  // Until every access point has answered, one of them could be the "copy": say nothing yet.
+  const waiting = radios.some((q) => q.isPending && q.fetchStatus !== 'idle');
+  const found = first.length && !waiting ? lookAlikes(neighbors, ours, [...gatewayBssids, ...apBssids], mine) : [];
+  // Access points netui could not ask (off, or not answering): a copy may be one of them.
+  const unread = aps.filter((d) => !d.online).length + radios.filter((q) => q.isError).length;
   return {
     found,
+    unread,
     dismiss: (bssid) => {
       const next = [...mine, bssid.toLowerCase()];
       setMine(next);
@@ -49,27 +55,35 @@ export function useLookAlikes(neighbors: Neighbor[], gatewayBssids: string[]): {
   };
 }
 
-export function LookAlikesCard({ found, dismiss }: { found: LookAlike[]; dismiss: (bssid: string) => void }) {
+export function LookAlikesCard({ found, unread, dismiss }: { found: LookAlike[]; unread: number; dismiss: (bssid: string) => void }) {
   if (!found.length) return null;
   return (
     <Card title="Look-Alike WiFi" icon={<IconWarning size={15} />} flush>
       <p class="px-5 pt-3 text-muted">
-        Someone nearby broadcasts the name of your WiFi from a radio that is not this router's or one of your access
-        points'. Phones join a name they know by themselves, so a copy can see what they send. If it is yours (a repeater or
-        another router netui does not manage), mark it.
+        Another radio nearby uses the name of your WiFi. Often that is a neighbor who picked the same name, or a repeater or
+        access point of yours that netui does not manage. Your devices keep using your own router, and a phone does not join a
+        copy that has no password by itself, but a person might pick it by hand. If it is yours, mark it. If it is not and it
+        stays, a less common WiFi name ends the confusion. netui checks each time you scan.
       </p>
+      {unread > 0 && (
+        <p class="px-5 pt-2 text-xs text-muted">
+          {unread === 1 ? 'One of your access points' : `${unread} of your access points`} could not be asked for its radios
+          just now: a copy listed here may be one of them.
+        </p>
+      )}
       <ul class="mt-2 divide-y divide-line border-t border-line">
         {found.map((l) => (
           <li key={l.neighbor.bssid} class="flex flex-wrap items-center gap-3 px-5 py-2.5">
             <span class="min-w-0 flex-1">
               <span class="font-medium">{l.ssid}</span>{' '}
               <span class="font-mono text-xs text-muted">{l.neighbor.bssid}</span>
-              <span class={`block text-xs ${l.weaker ? 'text-bad' : 'text-muted'}`}>
-                {BAND_LABEL[l.neighbor.band]}, channel {l.neighbor.channel}, {l.neighbor.signal} dBm, {l.neighbor.security}
-                {l.weaker && ': easier to join than yours. Do not use it; if it stays, change your WiFi name.'}
+              <span class={`block text-xs ${l.weaker ? 'text-warn' : 'text-muted'}`}>
+                {BAND_LABEL[l.neighbor.band]}, channel {l.neighbor.channel}, {l.neighbor.signal} dBm,{' '}
+                {l.neighbor.security === 'Open' ? 'no password' : l.neighbor.security}
+                {l.weaker && '. Do not join this one: what you send over it can be read.'}
               </span>
             </span>
-            {!getSession()?.readOnly && <Button onClick={() => dismiss(l.neighbor.bssid)}>It’s Mine</Button>}
+            {!getSession()?.readOnly && <Button onClick={() => dismiss(l.neighbor.bssid)}>This Is Mine</Button>}
           </li>
         ))}
       </ul>

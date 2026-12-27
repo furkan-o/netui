@@ -48,7 +48,8 @@ export function parseDuration(s: string): number {
 /** One set as `nft list set` prints it. */
 export function parseBlockedSet(text: string): Attempt[] {
   const timeout = parseDuration(/^\s*timeout (\S+)/m.exec(text)?.[1] ?? '7d');
-  const body = /elements = \{([\s\S]*?)\}/.exec(text)?.[1];
+  // (A list cut short by the size limit has no closing brace: what was read still counts.)
+  const body = /elements = \{([\s\S]*?)(?:\}|$)/.exec(text)?.[1];
   if (!body) return [];
   const out: Attempt[] = [];
   for (const raw of body.split(',')) {
@@ -59,6 +60,9 @@ export function parseBlockedSet(text: string): Attempt[] {
   }
   return out;
 }
+
+/** Entries each list holds (the firewall script's set size): past this, new attempts are not recorded. */
+export const BLOCKED_CAPACITY = 1024;
 
 export function parseBlocked(r: BlockedReply): Attempt[] {
   return [...parseBlockedSet(r.v4), ...parseBlockedSet(r.v6)];

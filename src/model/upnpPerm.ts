@@ -25,6 +25,8 @@ export function upnpPermissions(cfg: UciConfig): UpnpPermissions {
   if (mine.length) {
     return { mode: 'chosen', devices: mine.map((r) => ({ section: r['.name'], ip: (str(r.int_addr) ?? '').replace(/\/32$/, ''), name: str(r.comment) ?? '' })) };
   }
+  // Nothing but denials: nobody may open ports ("chosen", with no device yet).
+  if (rules.length > 0 && rules.every((r) => str(r.action) === 'deny')) return { mode: 'chosen', devices: [] };
   const stock =
     rules.length === 0 ||
     rules.every((r) => (str(r.int_addr) ?? ANY) === ANY && ((str(r.action) === 'allow' && str(r.ext_ports) === '1024-65535') || (str(r.action) === 'deny' && str(r.ext_ports) === '0-65535')));

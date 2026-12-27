@@ -19,6 +19,10 @@ export function ExposureCard({ ctx, onFocus, behindNat }: { ctx: AccessContext; 
 
   return (
     <Card title="Open to the Internet" icon={<IconGlobe size={15} />} flush>
+      <p class="px-5 pt-3 text-muted">
+        Everything on any of your networks that the internet can start a connection to. Read from the firewall’s settings and
+        the ports devices opened for themselves; it is not a test from outside. Click a line to see it on the map.
+      </p>
       {behindNat && (
         <p class="px-5 pt-3 text-xs text-muted">
           This router's internet address is shared or behind another router: what is listed here reaches only as far as that
@@ -51,7 +55,7 @@ export function ExposureCard({ ctx, onFocus, behindNat }: { ctx: AccessContext; 
       )}
       {anyoneOpens && (
         <p class="border-t border-line px-5 py-3 text-xs text-muted">
-          UPnP is on: any device may open more ports by itself (listed here while they are open).{' '}
+          UPnP is on: any device may ask the router to open more ports for it (listed here while they are open).{' '}
           <Link href="/settings/internet" class="text-accent hover:underline">
             Limit it to chosen devices
           </Link>
