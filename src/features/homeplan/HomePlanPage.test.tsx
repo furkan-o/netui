@@ -26,27 +26,35 @@ describe('Split up my network', () => {
   it('walks from groups to a review and sets it up', async () => {
     renderApp('#/settings/networks/plan');
     const groups = (await screen.findByRole('heading', { name: 'Which Groups Do You Want?' })).closest('section')!;
-    // A camera is known: the cameras group is suggested with the smart home and guests.
-    await waitFor(() => expect(within(groups).getByRole('switch', { name: 'Cameras' })).toHaveProperty('checked', true));
-    expect(within(groups).getByRole('switch', { name: 'Smart Home' })).toHaveProperty('checked', true);
-    expect(groups.textContent).toMatch(/Already there: IoT/);
+    // Cameras is never switched on for you (it takes the internet away); the recording's IoT network counts as Smart Home.
+    await waitFor(() => expect(within(groups).getByRole('switch', { name: 'Smart Home' })).toHaveProperty('checked', true));
+    expect(within(groups).getByRole('switch', { name: 'Cameras' })).toHaveProperty('checked', false);
+    expect(groups.textContent).toMatch(/You already have this: your IoT network/);
+    expect(groups.textContent).toMatch(/needs the internet and stops working here/);
+    fireEvent.click(within(groups).getByRole('switch', { name: 'Cameras' }));
     fireEvent.click(within(groups).getByRole('switch', { name: 'Guests' }));
     fireEvent.click(within(groups).getByRole('button', { name: 'Next' }));
 
     const devices = (await screen.findByRole('heading', { name: 'Where Does Each Device Go?' })).closest('section')!;
     expect((within(devices).getByRole('combobox', { name: 'Group for living-room-tv' }) as HTMLSelectElement).value).toBe('smart');
     expect((within(devices).getByRole('combobox', { name: 'Group for doorbell-camera' }) as HTMLSelectElement).value).toBe('cameras');
+    expect(devices.textContent).toMatch(/No internet there: a camera that needs its maker’s app will stop working/);
     fireEvent.click(within(devices).getByRole('button', { name: 'Next' }));
 
-    const wifi = (await screen.findByRole('heading', { name: 'WiFi and Extras' })).closest('section')!;
-    fireEvent.click(within(wifi).getByRole('button', { name: 'Next' }));
+    const extras = (await screen.findByRole('heading', { name: 'Extras' })).closest('section')!;
+    // The casting helper is offered as an install, not as small print.
+    expect(within((await screen.findByRole('heading', { name: 'Casting and Finding Gadgets' })).closest('section')!).getByRole('button', { name: 'Install' })).toBeTruthy();
+    // No wired device moves here: the switch for that is not shown.
+    expect(within(extras).queryByRole('switch', { name: 'Move wired devices with their cable port' })).toBeNull();
+    fireEvent.click(within(extras).getByRole('button', { name: 'Next' }));
 
     const review = (await screen.findByRole('heading', { name: 'Review' })).closest('section')!;
     // The recording's IoT network is the smart home already: the TV moves there.
     expect(review.textContent).not.toMatch(/Smart Home: a new network/);
-    expect(review.textContent).toMatch(/Cameras: a new network/);
-    expect(review.textContent).not.toMatch(/Guests: a new network/);
-    expect(review.textContent).toMatch(/To Smart Home \(IoT\): living-room-tv/);
+    expect(review.textContent).toMatch(/Cameras\. For cameras you watch at home/);
+    expect(review.textContent).toMatch(/The discovery relay is not installed/);
+    expect(review.textContent).not.toMatch(/Guests, with the WiFi/);
+    expect(review.textContent).toMatch(/To Smart Home \(your IoT network\): living-room-tv/);
     // Devices someone put on IoT stay there unless moved by hand.
     expect(review.textContent).not.toMatch(/To your main network/);
     fireEvent.click(within(review).getByRole('button', { name: 'Set It Up' }));
@@ -57,7 +65,9 @@ describe('Split up my network', () => {
     expect(router.configs.network!.guest).toBeUndefined();
     expect(router.configs.firewall!.netui_watch).toBeDefined();
     // Then: how to move the devices, and the Access Map knows what each network is for.
-    expect(await screen.findByText(/Now move the devices/)).toBeTruthy();
+    expect(await screen.findByText(/only you can do it: move the devices/)).toBeTruthy();
+    // Casting was left without its helper: the page says so, with the install.
+    expect(screen.getByRole('heading', { name: 'Casting and Finding Gadgets' })).toBeTruthy();
     expect(JSON.parse(localStorage.getItem('netui.networkPurposes')!)).toMatchObject({ cameras: 'local' });
   }, 20_000);
 });

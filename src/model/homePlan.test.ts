@@ -9,7 +9,7 @@ import { normalizeSwitch, vlanOf } from './ports';
 import { normalizeApproval } from './approval';
 import { watchOn } from './blocked';
 import { discoveryOf, sharesOf } from './sharing';
-import { defaultAssign, existingGroup, newPassword, planHome, suggestGroup, type HomePlanInput } from './homePlan';
+import { defaultAssign, existingGroup, groupSsid, newPassword, planHome, suggestGroup, type HomePlanInput } from './homePlan';
 import { normalizeWifi } from './wifi';
 import { isolationChecks, type AccessContext } from './access';
 
@@ -75,6 +75,11 @@ describe('suggestions', () => {
     expect(defaultAssign({ ...laptop, network: 'lab' } as Client, {})).toBe('stay');
     expect(defaultAssign({ ...tv, network: 'iot' } as Client, { smart: 'iot' })).toBe('smart');
     expect(defaultAssign(tv, {})).toBe('smart');
+    // A camera goes with the gadgets until someone asks for a Cameras group; then also from the gadgets' network.
+    expect(defaultAssign(cam, {}, ['family', 'smart'])).toBe('smart');
+    expect(defaultAssign(cam, {}, ['family', 'smart', 'cameras'])).toBe('cameras');
+    expect(defaultAssign({ ...cam, network: 'iot' } as Client, { smart: 'iot' }, ['family', 'smart', 'cameras'])).toBe('cameras');
+    expect(defaultAssign({ ...cam, network: 'iot' } as Client, { smart: 'iot' }, ['family', 'smart'])).toBe('smart');
     const p = planHome(input({ assign: { [laptop.mac]: 'stay' }, clients: [{ ...laptop, network: 'lab' } as Client] }));
     if (!p.ok) throw new Error(p.error);
     expect(p.moves).toEqual([]);
@@ -91,13 +96,13 @@ describe('the plan', () => {
     if (!p.ok) throw new Error(p.error);
     const c = applied(p.ops);
     // Three VLAN networks with DHCP and zones of their own; cameras without the internet.
-    for (const n of ['smarthome', 'cameras', 'guest']) {
+    for (const n of ['smarthome', 'cameras', 'guests']) {
       expect(c.network![n]).toMatchObject({ '.type': 'interface', proto: 'static' });
       expect(c.dhcp![n]).toMatchObject({ interface: n });
     }
     const fwd = Object.values(c.firewall!).filter((s) => s['.type'] === 'forwarding');
     expect(fwd).toContainEqual(expect.objectContaining({ src: 'smarthome', dest: 'wan' }));
-    expect(fwd).toContainEqual(expect.objectContaining({ src: 'guest', dest: 'wan' }));
+    expect(fwd).toContainEqual(expect.objectContaining({ src: 'guests', dest: 'wan' }));
     expect(fwd).not.toContainEqual(expect.objectContaining({ src: 'cameras' }));
     // The LAN reaches the smart home and the cameras, as shares.
     expect(sharesOf(c.firewall!, []).map((s) => s.name)).toEqual(['LAN can reach everything on Smart Home', 'LAN can reach everything on Cameras']);
@@ -105,13 +110,13 @@ describe('the plan', () => {
     expect(c.firewall!.netui_mdns_smarthome).toBeDefined();
     // WiFi on both radios, guests kept apart from each other.
     const wifi = normalizeWifi(c.wireless!);
-    expect(wifi.wlans.find((w) => w.ssid === 'Home Guests')).toMatchObject({ isolate: true, network: ['guest'] });
+    expect(wifi.wlans.find((w) => w.ssid === 'Home Guests')).toMatchObject({ isolate: true, network: ['guests'] });
     expect(wifi.wlans.find((w) => w.ssid === 'Home Smart Home')?.members).toHaveLength(2);
     // New devices on the LAN wait; everything known is approved; counting is on.
     expect(normalizeApproval(c.firewall!).networks).toEqual(['lan']);
     expect(normalizeApproval(c.firewall!).macs.has(tv.mac)).toBe(true);
     expect(watchOn(c.firewall!)).toBe(true);
-    expect(p.purposes).toEqual({ lan: 'trusted', smarthome: 'smart', cameras: 'local', guest: 'guests' });
+    expect(p.purposes).toEqual({ lan: 'trusted', smarthome: 'smart', cameras: 'local', guests: 'guests' });
   });
 
   it('moves a wired device alone on its port with the port, and lists the rest', () => {
@@ -143,8 +148,60 @@ describe('the plan', () => {
   it('refuses short passwords and names that are taken', () => {
     expect(planHome(input({ keys: { smart: 'short', cameras: 'camera-pass', guests: 'guest-pass' } }))).toMatchObject({ ok: false, error: expect.stringMatching(/Smart Home WiFi password/) });
     const network = f.uci.network();
-    network.guest = { '.name': 'guest', '.type': 'interface', '.anonymous': false, '.index': 50, proto: 'static' } as never;
-    expect(planHome(input({ network }))).toMatchObject({ ok: false, error: expect.stringMatching(/guest is already there/) });
+    network.guests = { '.name': 'guests', '.type': 'interface', '.anonymous': false, '.index': 50, proto: 'static' } as never;
+    expect(planHome(input({ network }))).toMatchObject({ ok: false, error: expect.stringMatching(/guests is already there/) });
+  });
+
+  it('keeps new networks clear of the internet side and of each other', () => {
+    // The router's own internet address is in 192.168.20.x, where the first new network would go.
+    const attached = [...input().subnets, { network: 'wan', address: '192.168.20.0', prefix: 24, gateway: '192.168.20.7' }];
+    const p = planHome(input({ attached }));
+    if (!p.ok) throw new Error(p.error);
+    const used = p.networks.map((n) => n.address);
+    expect(used).not.toContain('192.168.20.1');
+    expect(new Set(used).size).toBe(used.length);
+    // A whole 192.168.0.0/16 upstream leaves no room in that range: say so instead of overlapping.
+    const wide = planHome(input({ attached: [...input().subnets, { network: 'wan', address: '192.168.0.0', prefix: 16, gateway: '192.168.0.7' }] }));
+    expect(wide).toMatchObject({ ok: false, error: expect.stringMatching(/Overlaps the wan network/) });
+  });
+
+  it('runs the checks of the Add Network form: a zone or DHCP pool of that name counts as taken', () => {
+    const firewall = f.uci.firewall();
+    firewall.zg = { '.name': 'zg', '.type': 'zone', '.anonymous': true, '.index': 80, name: 'guests', network: ['guest_wifi'] } as never;
+    expect(planHome(input({ firewall }))).toMatchObject({ ok: false, error: expect.stringMatching(/Guests: "guests" is already used/) });
+  });
+
+  it('writes WiFi this router can start: no BSS transition with the basic WiFi package', () => {
+    const basic = planHome(input({ basicWifi: true }));
+    const full = planHome(input());
+    if (!basic.ok || !full.ok) throw new Error('plan');
+    const ifaces = (c: Record<string, UciConfig>) => Object.values(c.wireless!).filter((s) => s['.type'] === 'wifi-iface' && s.ssid === 'Home Guests');
+    expect(ifaces(applied(basic.ops)).every((s) => s.bss_transition === undefined)).toBe(true);
+    expect(ifaces(applied(full.ops)).some((s) => s.bss_transition === '1')).toBe(true);
+  });
+
+  it('keeps WiFi names within 32 bytes, whole characters, and different from each other', () => {
+    expect(groupSsid('Familie Müller-Lüdenscheidt', 'Smart Home')).toBe('Familie Müller-Lüde Smart Home');
+    expect(new TextEncoder().encode(groupSsid('Familie Müller-Lüdenscheidt', 'Smart Home')).length).toBeLessThanOrEqual(32);
+    expect(groupSsid('A'.repeat(32), 'Guests')).toBe(`${'A'.repeat(25)} Guests`);
+    // A name that is already a WiFi here is refused.
+    expect(planHome(input({ ssids: ['Home Guests'] }))).toMatchObject({ ok: false, error: expect.stringMatching(/A WiFi called "Home Guests" is already there/) });
+  });
+
+  it('never moves a port to a network that is no VLAN of this switch', () => {
+    const network = f.uci.network();
+    network.iot = { '.name': 'iot', '.type': 'interface', '.anonymous': false, '.index': 50, proto: 'static', device: 'wlan-only' } as never;
+    const wiredTv = { ...tv, wireless: undefined, wired: { port: 'lan4', mesh: false, age: 1, alone: true } } as Client;
+    const p = planHome(input({ network, create: [], existing: { smart: 'iot' }, clients: [wiredTv], assign: { [wiredTv.mac]: 'smart' } }));
+    if (!p.ok) throw new Error(p.error);
+    expect(p.moves[0]).toMatchObject({ network: 'iot', ports: [], manual: [expect.objectContaining({ mac: wiredTv.mac })] });
+  });
+
+  it('approves what it moves to the main network', () => {
+    const onIot = { ...laptop, network: 'iot', mac: 'aa:00:00:00:00:77' } as Client;
+    const p = planHome(input({ clients: [onIot], assign: { [onIot.mac]: 'family' } }));
+    if (!p.ok) throw new Error(p.error);
+    expect(normalizeApproval(applied(p.ops).firewall!).macs.has(onIot.mac)).toBe(true);
   });
 
   it('leaves out what was not asked for', () => {
