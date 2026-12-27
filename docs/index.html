@@ -7,8 +7,7 @@
 <meta name="description" content="netui gives an OpenWrt router a clean, friendly web interface: dashboard, WiFi, clients, access points and wireless mesh, ad blocking, VPN and more. Every change has a safety timer. Runs alongside LuCI.">
 <link rel="canonical" href="https://msjonker.github.io/netui/">
 <link rel="icon" href="assets/favicon.ico" sizes="any">
-<meta name="theme-color" content="#f4f5f7" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#0d0f13" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#f4f5f7">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://msjonker.github.io/netui/">
 <meta property="og:title" content="netui: the user-friendly interface for OpenWrt">
@@ -21,7 +20,7 @@
 <style>
   /* The app's own palette: neutral, one brand hue from the logo (blue for
      actions and download, its cyan end for things in motion), and green /
-     amber / red only for status. Light by default, dark when the system asks. */
+     amber / red only for status. Always light: the site should feel welcoming. */
   :root{
     --bg:#f4f5f7; --surface:#fff; --subtle:#f7f8fa; --line:#e6e8ec; --line-strong:#d6d9df;
     --fg:#12151b; --fg2:#3a404b; --muted:#6b7280; --faint:#a7adb7;
@@ -29,17 +28,7 @@
     --live:#0891b2; --live-soft:#e6f7fa; --ok:#16a34a; --ok-soft:#e8f6ed; --bad:#dc2626; --bad-soft:#fdecec; --warn:#d97706;
     --code:#12151b; --code-fg:#dfe6f0; --shadow:0 1px 2px rgb(16 24 40 / .04),0 12px 32px -12px rgb(16 24 40 / .14);
     --logo:url(logo-light.png);
-    color-scheme:light dark;
-  }
-  @media (prefers-color-scheme:dark){
-    :root{
-      --bg:#0d0f13; --surface:#15181e; --subtle:#1b1f26; --line:rgb(255 255 255 / .07); --line-strong:rgb(255 255 255 / .13);
-      --fg:#eef0f3; --fg2:#c3c8d0; --muted:#9198a3; --faint:#59606b;
-      --accent:#4c8dff; --accent-hover:#74a6ff; --accent-soft:rgb(76 141 255 / .13);
-      --live:#22d3ee; --live-soft:rgb(34 211 238 / .1); --ok:#34d399; --ok-soft:rgb(52 211 153 / .12); --bad:#ff5a5e; --bad-soft:rgb(255 90 94 / .13); --warn:#fbbf24;
-      --code:#0a0c10; --shadow:0 1px 0 rgb(255 255 255 / .03) inset,0 16px 40px -16px rgb(0 0 0 / .7);
-      --logo:url(logo-dark.png);
-    }
+    color-scheme:light;
   }
   *{box-sizing:border-box} html{scroll-behavior:smooth}
   body{margin:0;font:16px/1.6 ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;color:var(--fg);background:var(--bg);-webkit-font-smoothing:antialiased;font-feature-settings:"tnum" 1}
@@ -130,7 +119,6 @@
   @keyframes powerup{to{transform:scale(1.12);filter:brightness(1.8) drop-shadow(0 0 18px var(--live));opacity:0}}
   .burst{position:absolute;left:50%;top:44%;z-index:3;width:140px;height:140px;margin:-70px 0 0 -70px;border-radius:50%;pointer-events:none;opacity:0;
     background:radial-gradient(circle,#fff 0,color-mix(in srgb,var(--live) 55%,transparent) 22%,color-mix(in srgb,var(--accent) 30%,transparent) 45%,transparent 70%)}
-  @media (prefers-color-scheme:dark){.burst{background:radial-gradient(circle,#fff 0,color-mix(in srgb,var(--live) 85%,#fff) 18%,var(--accent) 42%,transparent 70%)}}
   .burst::after{content:"";position:absolute;inset:-6px;border-radius:50%;border:2px solid var(--live);opacity:0}
   .blast~.burst{animation:burst .85s cubic-bezier(.15,.7,.3,1) .18s}
   .blast~.burst::after{animation:ring .9s cubic-bezier(.2,.7,.3,1) .22s}
@@ -278,7 +266,7 @@
 
 <nav>
   <div class="wrap">
-    <a class="brand" href="#top"><picture><source srcset="assets/wordmark-dark.webp" media="(prefers-color-scheme: dark)"><img src="assets/wordmark-light.webp" width="387" height="64" alt="netui"></picture></a>
+    <a class="brand" href="#top"><picture><img src="assets/wordmark-light.webp" width="387" height="64" alt="netui"></picture></a>
     <ul>
       <li class="opt"><a href="#features">Features</a></li>
       <li class="opt"><a href="#tour">Tour</a></li>
@@ -301,7 +289,7 @@
         <a class="btn btn-ghost" href="demo/">Try the live demo <span class="arrow">→</span></a>
       </div>
       <p class="madefor">Made for
-        <a class="owlogo" href="https://openwrt.org/" title="OpenWrt, the project netui is made for (openwrt.org)"><picture><source srcset="assets/openwrt/openwrt_logo_text_horizontal_white.svg" media="(prefers-color-scheme: dark)"><img src="assets/openwrt/openwrt_logo_text_horizontal_blue_and_dark_blue.svg" width="134" height="40" alt="OpenWrt"></picture></a>
+        <a class="owlogo" href="https://openwrt.org/" title="OpenWrt, the project netui is made for (openwrt.org)"><picture><img src="assets/openwrt/openwrt_logo_text_horizontal_blue_and_dark_blue.svg" width="134" height="40" alt="OpenWrt"></picture></a>
         <span>versions 24.10 and 25.x</span></p>
       <p class="facts"><span>Free and open source (MIT)</span><span>Loads under 190 KB</span><span>Runs alongside LuCI</span><span>Any router hardware</span></p>
     </div>
@@ -317,7 +305,7 @@
       <span class="burst" aria-hidden="true"></span>
       <div class="frame app" id="app">
         <div class="bar"><i></i><i></i><i></i><span id="addr">192.168.1.1/netui/</span></div>
-        <picture><source srcset="screenshots/dashboard-dark.png" media="(prefers-color-scheme: dark)"><img src="screenshots/dashboard.png" width="1440" height="900" alt="The netui dashboard: the internet connection in a sentence with live rates and the path to every device, the router's health, internet traffic, recent activity, top clients, WiFi, ports, access points and networks"></picture>
+        <picture><img src="screenshots/dashboard.png" width="1440" height="900" alt="The netui dashboard: the internet connection in a sentence with live rates and the path to every device, the router's health, internet traffic, recent activity, top clients, WiFi, ports, access points and networks"></picture>
         <span class="sheen" aria-hidden="true"></span>
       </div>
       </div>
