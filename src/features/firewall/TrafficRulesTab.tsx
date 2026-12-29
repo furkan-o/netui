@@ -18,7 +18,8 @@ import {
 } from '../../model/trafficRules';
 import { useDraft } from '../../lib/useDraft';
 import { Drawer, Modal } from '../../components/overlay';
-import { IconExternal, IconPlus, IconShield, IconTrash } from '../../components/icons';
+import { IconChevronRight, IconExternal, IconLock, IconPlus, IconShield, IconTrash } from '../../components/icons';
+import { AddressHoldMark } from './AddressHold';
 import { Banner, Button, Card, Dot, Empty, Field, FormSection, Pill, Segmented, ToggleRow, cx } from '../../components/ui';
 import { zoneLabel } from './PolicyTab';
 import { LUCI_RULES, PLAN, protoLabel } from './shared';
@@ -28,6 +29,7 @@ interface Ctx {
   subnets: Subnet[];
   clients: Client[];
   network?: UciConfig;
+  dhcp?: UciConfig;
 }
 
 type Opts = [string, string][];
@@ -76,8 +78,15 @@ function sourceLabel(d: D, clients: Client[]): string {
     .join(', ');
 }
 
-function destLabel(d: D): string {
-  const where = d.dest === 'internet' ? 'Internet' : d.dest === 'network' ? networkLabel(d.destNetwork) : d.destIp;
+function destLabel(d: D, clients: Client[]): string {
+  const where =
+    d.dest === 'internet'
+      ? 'Internet'
+      : d.dest === 'network'
+        ? networkLabel(d.destNetwork)
+        : d.dest === 'devices'
+          ? d.destMacs.map((m) => clients.find((c) => c.mac === m)).map((c, i) => (c ? displayName(c) : d.destMacs[i])).join(', ')
+          : d.destIp;
   return d.proto === 'all' ? where : `${where} · ${protoLabel(d.proto)} ${d.port}`.trim();
 }
 
@@ -92,6 +101,46 @@ function rawLabels(s: UciSection, fw: UciConfig) {
     dest: `${side(s.dest, s.dest_ip)} · ${protoLabel(list(s.proto).join(' ') || 'tcp udp')} ${list(s.dest_port).join(' ')}`.trim(),
     schedule: days || 'Always',
   };
+}
+
+/** Checkboxes over the devices; `macOf` says which MAC a rule names for each. */
+function DevicePicker({
+  legend,
+  clients,
+  chosen,
+  macOf,
+  note,
+  onChange,
+}: {
+  legend: string;
+  clients: (Client | { mac: string; randomMac: boolean })[];
+  chosen: string[];
+  macOf: (c: Client | { mac: string }) => string;
+  note?: (c: Client | { mac: string }) => string | undefined;
+  onChange: (macs: string[]) => void;
+}) {
+  return (
+    <fieldset class="py-2.5">
+      <legend class="pb-1.5 text-muted">{legend}</legend>
+      <div class="max-h-52 divide-y divide-line overflow-y-auto rounded-md border border-line">
+        {clients.map((c) => {
+          const mac = macOf(c);
+          const n = note?.(c);
+          return (
+            <label key={c.mac} class="flex h-9 cursor-pointer items-center gap-2 px-3 hover:bg-hover">
+              <input
+                type="checkbox"
+                checked={chosen.includes(mac)}
+                onChange={(e) => onChange(e.currentTarget.checked ? [...chosen, mac] : chosen.filter((m) => m !== mac))}
+              />
+              <span class="min-w-0 flex-1 truncate">{displayName(c as Client)}</span>
+              <span class="font-mono text-[11px] text-muted">{n ?? mac}</span>
+            </label>
+          );
+        })}
+      </div>
+    </fieldset>
+  );
 }
 
 function TrafficRuleForm({ rule, ctx, onClose }: { rule?: TrafficRule; ctx: Ctx; onClose: () => void }) {
@@ -184,27 +233,17 @@ function TrafficRuleForm({ rule, ctx, onClose }: { rule?: TrafficRule; ctx: Ctx;
             <Choice label="Source network" value={d.srcNetwork} options={nets} onChange={(srcNetwork) => update({ srcNetwork })} error={show('srcNetwork')} />
           )}
           {d.source === 'devices' && (
-            <fieldset class="py-2.5">
-              <legend class="pb-1.5 text-muted">Devices (matched by MAC address)</legend>
-              <div class="max-h-52 divide-y divide-line overflow-y-auto rounded-md border border-line">
-                {pickable.map((c) => {
-                  // The MAC the router hears (a repeater's WiFi address).
-                  const mac = frameMac(c);
-                  return (
-                    <label key={c.mac} class="flex h-9 cursor-pointer items-center gap-2 px-3 hover:bg-hover">
-                      <input
-                        type="checkbox"
-                        checked={d.macs.includes(mac)}
-                        onChange={(e) => update({ macs: e.currentTarget.checked ? [...d.macs, mac] : d.macs.filter((m) => m !== mac) })}
-                      />
-                      <span class="min-w-0 flex-1 truncate">{displayName(c)}</span>
-                      <span class="font-mono text-[11px] text-muted">{mac}</span>
-                    </label>
-                  );
-                })}
-              </div>
+            <>
+              {/* The MAC the router hears (a repeater's WiFi address). */}
+              <DevicePicker
+                legend="Devices (matched by MAC address)"
+                clients={pickable}
+                chosen={d.macs}
+                macOf={(c) => frameMac(c as Client)}
+                onChange={(macs) => update({ macs })}
+              />
               {err('macs')}
-            </fieldset>
+            </>
           )}
           {d.source === 'ip' && (
             <Text label="Source addresses" value={d.srcIp} onInput={(srcIp) => update({ srcIp })} error={show('srcIp')} hint="Separate several with spaces." />
@@ -218,9 +257,26 @@ function TrafficRuleForm({ rule, ctx, onClose }: { rule?: TrafficRule; ctx: Ctx;
             options={[
               ['internet', 'Internet'],
               ['network', 'A local network'],
+              ['devices', 'Client devices'],
               ['ip', 'IP addresses'],
             ]}
           />
+          {d.dest === 'devices' && (
+            <>
+              <DevicePicker
+                legend="Devices (by their address)"
+                clients={ctx.clients.filter((c) => c.reservation?.ip || c.ip || d.destMacs.includes(c.mac))}
+                chosen={d.destMacs}
+                macOf={(c) => c.mac}
+                note={(c) => {
+                  const x = c as Client;
+                  return x.reservation?.ip ?? (x.ip ? `${x.ip} · becomes fixed` : undefined);
+                }}
+                onChange={(destMacs) => update({ destMacs })}
+              />
+              {err('destMacs')}
+            </>
+          )}
           {d.dest === 'network' && (
             <Choice
               label="Destination network"
@@ -307,8 +363,8 @@ function TrafficRuleForm({ rule, ctx, onClose }: { rule?: TrafficRule; ctx: Ctx;
 }
 
 export function TrafficRulesTab(ctx: Ctx) {
-  const { fw, subnets, clients, network } = ctx;
-  const rules = useMemo(() => normalizeTrafficRules({ fw, subnets, network }), [fw, subnets, network]);
+  const { fw, subnets, clients, network, dhcp } = ctx;
+  const rules = useMemo(() => normalizeTrafficRules({ fw, subnets, network, clients, dhcp }), [fw, subnets, network, clients, dhcp]);
   const [sel, setSel] = useState<string | null>(null);
   const current = rules.find((r) => r.section === sel && r.draft);
 
@@ -331,12 +387,15 @@ export function TrafficRulesTab(ctx: Ctx) {
                   {['Name', 'Action', 'Source', 'Destination', 'Schedule', 'Status'].map((h) => (
                     <th key={h}>{h}</th>
                   ))}
+                  <th>
+                    <span class="sr-only">Where it is changed</span>
+                  </th>
                 </tr>
               </thead>
               <tbody>
                 {rules.map((r) => {
                   const l = r.draft
-                    ? { src: sourceLabel(r.draft, clients), dest: destLabel(r.draft), schedule: scheduleLabel(r.draft) }
+                    ? { src: sourceLabel(r.draft, clients), dest: destLabel(r.draft, clients), schedule: scheduleLabel(r.draft) }
                     : rawLabels(r.raw, fw);
                   const allow = r.target === 'ACCEPT';
                   return (
@@ -346,27 +405,36 @@ export function TrafficRulesTab(ctx: Ctx) {
                       aria-selected={sel === r.section}
                       onClick={r.draft ? () => setSel(r.section) : undefined}
                     >
-                      <td class="font-medium">
-                        {r.name}{' '}
-                        {r.owner ? (
-                          <Link class="align-middle" href={r.owner.href} title={`Set by ${r.owner.label}; change it there`}>
-                            <Pill>{r.owner.label}</Pill>
-                          </Link>
-                        ) : !r.draft && (
-                          <a class="inline-flex items-center gap-1 align-middle" href={LUCI_RULES} target="_blank" rel="noreferrer">
-                            <Pill>{r.managed ? 'Edited in LuCI' : 'LuCI'}</Pill>
-                            <IconExternal size={12} class="text-accent" />
-                          </a>
-                        )}
-                      </td>
+                      <td class="font-medium">{r.name}</td>
                       <td>
                         <Pill tone={allow ? 'ok' : 'bad'}>{allow ? 'Allow' : 'Block'}</Pill>
                       </td>
                       <td class="max-w-56 truncate">{l.src}</td>
-                      <td class="max-w-56 truncate">{l.dest}</td>
+                      <td class="max-w-64">
+                        <span class="block truncate">{l.dest}</span>
+                        {/* An address DHCP could hand to another device. */}
+                        {(r.draft?.dest === 'ip' || !r.draft) &&
+                          list(r.raw.dest_ip).slice(0, 1).map((ip) => (
+                            <AddressHoldMark key={ip} ip={ip} what="this rule" clients={clients} dhcp={dhcp} subnets={subnets} />
+                          ))}
+                      </td>
                       <td>{l.schedule}</td>
                       <td>
                         <Dot tone={r.enabled ? 'ok' : 'neutral'} /> {r.enabled ? 'Active' : 'Disabled'}
+                      </td>
+                      <td class="text-right whitespace-nowrap">
+                        {r.draft ? (
+                          <IconChevronRight size={14} class="inline text-muted" aria-label="Edit" />
+                        ) : r.owner ? (
+                          <Link class="inline-flex items-center gap-0.5 text-xs text-accent" href={r.owner.href} onClick={(e: Event) => e.stopPropagation()}>
+                            Change in {r.owner.label}
+                            <IconChevronRight size={12} />
+                          </Link>
+                        ) : (
+                          <a class="inline-flex items-center gap-1 text-xs text-muted hover:text-accent" href={LUCI_RULES} target="_blank" rel="noreferrer" title="netui cannot say all of this rule: change it in LuCI">
+                            <IconLock size={12} /> Edit in LuCI <IconExternal size={11} />
+                          </a>
+                        )}
                       </td>
                     </tr>
                   );

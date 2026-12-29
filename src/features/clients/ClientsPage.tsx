@@ -1,5 +1,6 @@
 import { lazy, Suspense } from 'preact/compat';
 import type { ComponentChildren } from 'preact';
+import type { UciOp } from '../../api/uci';
 import { useMemo, useState } from 'preact/hooks';
 import { Link, useLocation, useParams } from 'wouter-preact';
 import { reconnectClient, useInterfaces, useSystemBoard, useUci, wakeClient } from '../../api/queries';
@@ -63,6 +64,7 @@ import {
 import { ConnectionsTable } from './ConnectionsTable';
 
 const DeviceWan = lazy(() => import('./DeviceWan').then((m) => ({ default: m.DeviceWan })));
+const FollowAddress = lazy(() => import('./FollowAddress').then((m) => ({ default: m.FollowAddress })));
 const RepeaterNote = lazy(() => import('./RepeaterNote').then((m) => ({ default: m.RepeaterNote })));
 const AccessTab = lazy(() => import('./AccessTab').then((m) => ({ default: m.AccessTab })));
 
@@ -397,8 +399,12 @@ function Settings({ c, subnets, dhcp, fw }: { c: Client; subnets: Subnet[]; dhcp
   const apply = useApply();
   const source = useMemo(() => clientSettings(c), [c]);
   const { draft, dirty, stale, reset, update } = useDraft(source);
+  // Rules that name the old fixed address, moved with it (FollowAddress).
+  const [follow, setFollow] = useState<UciOp[] | null>(null);
   if (!draft) return null;
   const error = validateClientSettings(draft, c, subnets, dhcp);
+  const old = c.reservation?.ip;
+  const moving = !!old && !!fw && draft.fixedIp && draft.ip !== old;
   const name = displayName(c);
   const block = c.block;
   const unblock = block && fw ? unblockOps(frameMac(c), block, fw) : null;
@@ -438,6 +444,11 @@ function Settings({ c, subnets, dhcp, fw }: { c: Client; subnets: Subnet[]; dhcp
             )}
           </Field>
         )}
+        {old && fw && (
+          <Suspense fallback={null}>
+            <FollowAddress c={c} draft={draft} fw={fw} onFollow={setFollow} />
+          </Suspense>
+        )}
         {stale && (
           <div class="my-2">
             <Banner tone="warn" role="status" actions={<Button onClick={reset}>Load Latest</Button>}>
@@ -456,8 +467,16 @@ function Settings({ c, subnets, dhcp, fw }: { c: Client; subnets: Subnet[]; dhcp
           </Button>
           <Button
             variant="primary"
-            disabled={!dirty || !!error || apply.busy}
-            onClick={() => apply.start(clientSettingsOps(draft, c, dhcp), { returnTo: path(c) })}
+            disabled={!dirty || !!error || apply.busy || (moving && !follow)}
+            onClick={() => {
+              const moves = moving ? follow ?? [] : [];
+              void apply.start([...clientSettingsOps(draft, c, dhcp), ...moves], {
+                returnTo: path(c),
+                ...(moves.length
+                  ? { summary: [`${moves.length} rule${moves.length === 1 ? '' : 's'} naming ${old} move${moves.length === 1 ? 's' : ''} to ${draft.ip} with the device.`] }
+                  : {}),
+              });
+            }}
           >
             Apply Changes
           </Button>

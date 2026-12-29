@@ -170,3 +170,56 @@ describe('validation and labels', () => {
     expect(scheduleLabel({ schedule: 'custom', days: [], start: '22:00', stop: '' })).toBe('Every day from 22:00');
   });
 });
+
+describe('devices as a destination', () => {
+  const sec = (name: string, type: string, values: Record<string, unknown>) =>
+    ({ '.name': name, '.type': type, '.anonymous': false, '.index': 0, ...values }) as never;
+  const tv = { mac: 'aa:00:00:00:00:01', ip: '192.168.10.50', name: 'tv', reservation: { section: 'h1', ip: '192.168.10.50' } } as never;
+  const speaker = { mac: 'aa:00:00:00:00:02', ip: '192.168.10.60', name: 'speaker' } as never;
+  const dhcp = { h1: sec('h1', 'host', { mac: ['AA:00:00:00:00:01'], ip: '192.168.10.50' }) };
+  const dctx = () => ({ ...ctx(), clients: [tv, speaker], dhcp });
+  const draft: TrafficRuleDraft = { ...newTrafficRule(), name: 'Kids to TV', action: 'allow', dest: 'devices', destMacs: ['aa:00:00:00:00:01', 'aa:00:00:00:00:02'] };
+
+  it('names their addresses and keeps the one not reserved yet', () => {
+    const ops = trafficRuleOps(draft, undefined, dctx());
+    expect(ops[0]).toMatchObject({ op: 'add', values: { dest: '*', dest_ip: ['192.168.10.50', '192.168.10.60'], target: 'ACCEPT' } });
+    expect(ops.slice(1)).toEqual([{ op: 'add', config: 'dhcp', type: 'host', values: { mac: ['AA:00:00:00:00:02'], ip: '192.168.10.60' } }]);
+  });
+
+  it('reads reserved addresses back as those devices, others as addresses', () => {
+    const fw = { ...dctx().fw, r: sec('r', 'rule', { name: 'netui: rule Kids to TV', src: 'lan', dest: '*', dest_ip: ['192.168.10.50'], proto: 'all', target: 'ACCEPT' }) };
+    expect(readDraft(fw.r, { ...dctx(), fw })).toMatchObject({ dest: 'devices', destMacs: ['aa:00:00:00:00:01'] });
+    fw.r = sec('r', 'rule', { name: 'netui: rule Kids to TV', src: 'lan', dest: '*', dest_ip: ['192.168.10.60'], proto: 'all', target: 'ACCEPT' });
+    expect(readDraft(fw.r, { ...dctx(), fw })).toMatchObject({ dest: 'ip', destIp: '192.168.10.60' });
+  });
+
+  it('needs an address for every device', () => {
+    const none = { mac: 'aa:00:00:00:00:03', name: 'offline' } as never;
+    expect(validateTrafficRule({ ...draft, destMacs: ['aa:00:00:00:00:03'] }, { ...dctx(), clients: [none] })).toEqual({ destMacs: 'offline has no address yet.' });
+    expect(validateTrafficRule({ ...draft, destMacs: [] }, dctx())).toEqual({ destMacs: 'Choose at least one device.' });
+  });
+});
+
+describe('rules made elsewhere', () => {
+  const sec = (name: string, values: Record<string, unknown>) => ({ '.name': name, '.type': 'rule', '.anonymous': true, '.index': 50, ...values }) as never;
+
+  it('edits one the form can say in full, under its own name, dropping as it did', () => {
+    const fw = { ...ctx().fw, luci: sec('luci', { name: 'Kids-no-internet', src: 'lan', dest: 'wan', proto: 'all', target: 'DROP' }) };
+    const [rule] = normalizeTrafficRules({ fw, subnets }).filter((r) => r.section === 'luci');
+    expect(rule!.draft).toMatchObject({ name: 'Kids-no-internet', action: 'block' });
+    const ops = trafficRuleOps({ ...rule!.draft!, port: '', proto: 'tcp' }, 'luci', { fw, subnets });
+    expect(ops).toEqual([{ op: 'set', config: 'firewall', section: 'luci', values: { proto: 'tcp' } }]);
+  });
+
+  it('leaves one with options the form does not know read-only', () => {
+    const fw = { ...ctx().fw, luci: sec('luci', { name: 'Odd', src: 'lan', dest: 'wan', proto: 'all', target: 'DROP', family: 'ipv6' }) };
+    expect(normalizeTrafficRules({ fw, subnets }).find((r) => r.section === 'luci')!.draft).toBeUndefined();
+  });
+
+  it('sends a share to the Sharing tab', () => {
+    const fw = { ...ctx().fw, netui_share_print_1: sec('netui_share_print_1', { name: 'IoT can print and scan on laptop', src: 'iot', dest: 'lan', dest_ip: ['192.168.1.20'], proto: 'tcp', target: 'ACCEPT' }) };
+    const rule = normalizeTrafficRules({ fw, subnets }).find((r) => r.section === 'netui_share_print_1')!;
+    expect(rule.owner).toEqual({ label: 'Sharing', href: '/settings/security/sharing' });
+    expect(rule.draft).toBeUndefined();
+  });
+});

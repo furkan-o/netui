@@ -81,6 +81,34 @@ describe('Client Devices', () => {
     expect(hosts).toContainEqual(expect.objectContaining({ mac: [UNNAMED], ip: '10.231.1.60' }));
   });
 
+  it('moves the rules that name a fixed address with it', async () => {
+    const fw = router.configs.firewall!;
+    fw.pf_nas = { '.name': 'pf_nas', '.type': 'redirect', '.anonymous': true, '.index': 98, name: 'Web', src: 'wan', src_dport: '8080', dest: 'lan', dest_ip: '10.231.1.50', target: 'DNAT' } as never;
+    fw.netui_share_print_1 = { '.name': 'netui_share_print_1', '.type': 'rule', '.anonymous': false, '.index': 99, name: 'IoT can print and scan on laptop', src: 'iot', dest: 'lan', dest_ip: ['10.231.1.50'], target: 'ACCEPT' } as never;
+    const drawer = await openClient('laptop');
+    fireEvent.click(within(drawer).getByRole('tab', { name: 'Settings' }));
+    expect((await within(drawer).findByText('Uses this address')).parentElement!.textContent).toContain('Port forward: Web');
+    fireEvent.input(within(drawer).getByLabelText('IP address'), { target: { value: '10.231.1.70' } });
+    const moves = (await within(drawer).findByText('Moves to 10.231.1.70')).parentElement!;
+    expect(moves.textContent).toContain('Share: IoT can print and scan on laptop');
+    await vi.waitFor(() => expect((within(drawer).getByRole('button', { name: 'Apply Changes' }) as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(within(drawer).getByRole('button', { name: 'Apply Changes' }));
+    expect((await review()).textContent).toContain('2 rules naming 10.231.1.50 move to 10.231.1.70 with the device.');
+    await applyReviewed();
+
+    expect(router.configs.dhcp!.cfg05fe63).toMatchObject({ ip: '10.231.1.70' });
+    expect(router.configs.firewall!.pf_nas).toMatchObject({ dest_ip: '10.231.1.70' });
+    expect(router.configs.firewall!.netui_share_print_1).toMatchObject({ dest_ip: ['10.231.1.70'] });
+  });
+
+  it('says which rules stay behind when a fixed address is let go', async () => {
+    router.configs.firewall!.pf_nas = { '.name': 'pf_nas', '.type': 'redirect', '.anonymous': true, '.index': 98, name: 'Web', src: 'wan', src_dport: '8080', dest: 'lan', dest_ip: '10.231.1.50', target: 'DNAT' } as never;
+    const drawer = await openClient('laptop');
+    fireEvent.click(within(drawer).getByRole('tab', { name: 'Settings' }));
+    fireEvent.click(await within(drawer).findByRole('switch', { name: 'Fixed IP address' }));
+    expect((await within(drawer).findByText('Left at 10.231.1.50')).parentElement!.textContent).toContain('Port forward: Web');
+  });
+
   it('rejects an address already reserved for another device', async () => {
     const drawer = await openClient(UNNAMED.toLowerCase());
     fireEvent.click(within(drawer).getByRole('tab', { name: 'Settings' }));

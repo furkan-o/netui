@@ -31,6 +31,7 @@ import { IconChevronRight, IconNetwork, IconTrash } from '../../components/icons
 import { Can, CanRow, End, More, ReachLine } from '../../components/Reach';
 import { AddonMissing } from '../../components/InstallAddon';
 import { Banner, Button, Card, Empty, Field } from '../../components/ui';
+import { AddressHoldMark } from './AddressHold';
 import { PLAN } from './shared';
 
 // Plain-language sharing between networks: "can this reach that?" (answered
@@ -450,6 +451,9 @@ export function SharingTab({
                     </button>
                   ) : (
                     <span class="min-w-0 flex-1">{line}</span>
+                  )}
+                  {s.dest.kind === 'device' && s.dest.ip && (
+                    <AddressHoldMark ip={s.dest.ip} what="this share" clients={clients} dhcp={dhcp} subnets={subnets} returnTo="/settings/security/sharing" />
                   )}
                   {!readOnly && (
                     <Button

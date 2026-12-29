@@ -3,7 +3,7 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/preact';
 import { resetRouter, router } from '../../../test/fakeRouter';
 import { renderApp } from '../../../test/renderApp';
 import { pick, type } from '../../../test/dom';
-import { applyReviewed } from '../../../test/applyFlow';
+import { applyReviewed, review } from '../../../test/applyFlow';
 
 vi.mock('../../api/ubus', async (orig) => (await import('../../../test/fakeRouter')).fakeUbusModule(await orig()));
 
@@ -173,11 +173,60 @@ describe('Firewall & Security', () => {
     expect(row.textContent).toContain('Mon-Wed 21:00-07:00');
   });
 
+  it('sends a rule to a device by its fixed address', async () => {
+    await openTab('Traffic Rules');
+    fireEvent.click(await screen.findByRole('button', { name: 'Add Traffic Rule' }));
+    const drawer = await screen.findByRole('complementary', { name: 'Add Traffic Rule' });
+    type(drawer, 'Name', 'No laptop');
+    pick(drawer, 'Destination', 'devices');
+    const laptop = within(drawer).getByRole('checkbox', { name: /laptop/ });
+    expect(laptop.closest('label')!.textContent).toContain('10.231.1.50');
+    fireEvent.click(laptop);
+    fireEvent.click(within(drawer).getByRole('button', { name: 'Add' }));
+    await applyReviewed();
+    expect(ofType('rule')).toContainEqual(expect.objectContaining({ name: 'netui: rule No laptop', dest: '*', dest_ip: ['10.231.1.50'] }));
+    const row = (await screen.findByText('No laptop')).closest('tr')!;
+    expect(row.textContent).toContain('laptop');
+    expect(row.hasAttribute('data-clickable')).toBe(true);
+  });
+
+  it('keeps a port forward’s device at its address with one click', async () => {
+    router.configs.firewall!.pf_game = {
+      '.name': 'pf_game', '.type': 'redirect', '.anonymous': true, '.index': 99,
+      name: 'Game', src: 'wan', src_dport: '3074', dest: 'lan', dest_ip: '10.231.1.192', dest_port: '3074', proto: 'udp', target: 'DNAT',
+    } as never;
+    router.configs.firewall!.pf_gone = {
+      '.name': 'pf_gone', '.type': 'redirect', '.anonymous': true, '.index': 100,
+      name: 'Gone', src: 'wan', src_dport: '80', dest: 'lan', dest_ip: '10.231.1.77', dest_port: '80', proto: 'tcp', target: 'DNAT',
+    } as never;
+    await openTab('Port Forwarding');
+    expect((await screen.findByText('Gone')).closest('tr')!.textContent).toContain('No device');
+    const row = screen.getByText('Game').closest('tr')!;
+    expect(row.textContent).toContain('Not fixed');
+    fireEvent.click(await within(row).findByRole('button', { name: /^Keep for / }));
+    expect((await review()).textContent).toMatch(/keeps 10\.231\.1\.192 from now on, so this port forward keeps reaching it/);
+    await applyReviewed();
+    const hosts = Object.values(router.configs.dhcp!).filter((x) => x['.type'] === 'host');
+    expect(hosts).toContainEqual(expect.objectContaining({ mac: ['DA:A1:19:00:01:11'], ip: '10.231.1.192' }));
+    await waitFor(() => expect(screen.getByText('Game').closest('tr')!.textContent).not.toContain('Not fixed'));
+  });
+
+  it('points a share to the Sharing tab', async () => {
+    router.configs.firewall!.netui_share_print_1 = {
+      '.name': 'netui_share_print_1', '.type': 'rule', '.anonymous': false, '.index': 99,
+      name: 'IoT can print and scan on laptop', src: 'lan', dest: 'lan', dest_ip: ['10.231.1.50'], proto: 'tcp', target: 'ACCEPT',
+    } as never;
+    await openTab('Traffic Rules');
+    const row = (await screen.findByText('IoT can print and scan on laptop')).closest('tr')!;
+    expect(row.hasAttribute('data-clickable')).toBe(false);
+    expect(within(row).getByRole('link', { name: /Change in Sharing/ }).getAttribute('href')).toMatch(/sharing$/);
+  });
+
   it('lists rules made elsewhere read-only', async () => {
     await openTab('Traffic Rules');
     const row = (await screen.findByText('Allow-ISAKMP')).closest('tr')!;
     expect(row.hasAttribute('data-clickable')).toBe(false);
-    expect(within(row).getByRole('link')).toBeTruthy();
+    expect(within(row).getByRole('link', { name: /Edit in LuCI/ })).toBeTruthy();
   });
 
   it('enables family filtering on a network', async () => {

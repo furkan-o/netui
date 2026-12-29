@@ -350,7 +350,11 @@ Click a device to:
 
 - **Give it a name** (*Alias*), so "android-5f2c…" becomes "Emma's phone".
 - **Give it a fixed address** (*Fixed IP address*), which a printer, a game
-  console or anything you forward ports to needs.
+  console or anything you forward ports to needs. Below it netui lists what
+  uses that address (shares, traffic rules, port forwards, the DMZ, the VPN
+  service's chosen devices, a device's internet choice). Change the address
+  and they all move with it, in the same change; turn it off and netui shows
+  which ones stay behind at the old address.
 - **See what it is doing:** current speed, data used this session (and this
   month, with usage history turned on), and its open connections.
 - **Reconnect** it (WiFi devices), which helps when it is stuck.
@@ -557,7 +561,9 @@ those lookups around the tunnel.
 **Port Forwarding** lets something on the internet reach a device at home,
 for example a game console or a home server. Only add what a device's manual
 asks for, and give that device a fixed address first (see
-[Your devices](#8-your-devices)).
+[Your devices](#8-your-devices)). A forward to an address the device only
+has for now shows **Not fixed**, with **Keep for** *device* to fix it in one
+click; **No device** means nothing has that address at the moment.
 
 **DMZ** (on the same tab) sends everything that comes in from the internet,
 and that no port forward or router service already uses, to one device. Some
@@ -586,6 +592,15 @@ switch works as on the Ad Blocking card. (An add-on.)
 
 **Policies** and **Traffic Rules** decide which networks may talk to which.
 The defaults are safe: leave them unless you know why you want a change.
+A traffic rule can come from a network, chosen devices (by their hardware
+address) or addresses, and go to the internet, a network, chosen devices or
+addresses. Devices as a destination are matched by their address, because a
+connection between networks passes the router and no longer carries the
+device's hardware address; netui gives each one a fixed address so the rule
+keeps finding it. Click a rule to change it: also one made in LuCI, as long
+as netui can show all of it (it keeps its name). Rules that another page
+writes (a share, the VPN service, the DMZ) say where to change them, and
+rules netui cannot show in full link to LuCI.
 
 **Health Check** (**Settings → Health Check**) looks over all of this for you:
 anything open to the internet, WiFi without a password or with an old or

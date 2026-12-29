@@ -4,7 +4,7 @@ import { useParams } from 'wouter-preact';
 import type { UciConfig } from '../../api/types';
 import { useUci } from '../../api/queries';
 import { useApply } from '../../api/useApply';
-import { displayName, frameMac } from '../../model/clients';
+import { displayName, frameMac, type Client } from '../../model/clients';
 import {
   newPortForward,
   normalizePortForwards,
@@ -43,6 +43,7 @@ import {
 import { ContentFilterTab } from './ContentFilterTab';
 import { PolicyTab } from './PolicyTab';
 import { TrafficRulesTab } from './TrafficRulesTab';
+import { AddressHoldMark } from './AddressHold';
 import { LUCI_FIREWALL, LUCI_RULES, PLAN, PROTOCOLS, protoLabel, type Host } from './shared';
 import { DmzCard } from './Dmz';
 
@@ -256,7 +257,21 @@ function Loading() {
   );
 }
 
-function PortForwards({ fw, subnets, hosts, network }: { fw: UciConfig; subnets: Subnet[]; hosts: Host[]; network?: UciConfig }) {
+function PortForwards({
+  fw,
+  subnets,
+  hosts,
+  network,
+  clients,
+  dhcp,
+}: {
+  fw: UciConfig;
+  subnets: Subnet[];
+  hosts: Host[];
+  network?: UciConfig;
+  clients: Client[];
+  dhcp?: UciConfig;
+}) {
   const [sel, setSel] = useState<string | 'new' | null>(null);
   const exposure = useWanExposure();
   const forwards = useMemo(() => normalizePortForwards(fw), [fw]);
@@ -306,6 +321,9 @@ function PortForwards({ fw, subnets, hosts, network }: { fw: UciConfig; subnets:
                       <td class="font-mono text-xs">
                         {p.destIp}:{p.internalPort}
                         {host && <span class="ml-2 font-sans text-muted">{host.name}</span>}
+                        <span class="ml-2 font-sans">
+                          <AddressHoldMark ip={p.destIp} what="this port forward" clients={clients} dhcp={dhcp} subnets={subnets} />
+                        </span>
                       </td>
                       <td class={cx('text-muted', p.srcIp && 'font-mono text-xs')}>{p.srcIp ?? 'Anywhere'}</td>
                     </tr>
@@ -384,9 +402,9 @@ export function FirewallPage() {
           <ApprovalTab fw={fw} subnets={subnets} clients={clients} />
         </Suspense>
       ) : tab === 'rules' ? (
-        <TrafficRulesTab fw={fw} subnets={subnets} clients={clients} network={network} />
+        <TrafficRulesTab fw={fw} subnets={subnets} clients={clients} network={network} dhcp={dhcp.data} />
       ) : tab === 'forwards' ? (
-        <PortForwards fw={fw} subnets={subnets} hosts={hosts} network={network} />
+        <PortForwards fw={fw} subnets={subnets} hosts={hosts} network={network} clients={clients} dhcp={dhcp.data} />
       ) : tab === 'filtering' ? (
         dhcp.data && networks ? <ContentFilterTab networks={networkIds} dhcp={dhcp.data} fw={fw} subnets={subnets} network={network} /> : <Loading />
       ) : (

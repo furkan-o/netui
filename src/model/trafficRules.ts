@@ -1,7 +1,11 @@
 // Traffic rules, simply: block or allow a network, some devices or some
 // addresses from reaching the internet, a network or an address, optionally
-// on a schedule. Each is one fw4 `rule` section. netui owns rules whose name
-// starts with RULE_PREFIX; anything else is listed read-only.
+// on a schedule. Each is one fw4 `rule` section. netui writes rules whose name
+// starts with RULE_PREFIX; a rule made elsewhere that the form can say in full
+// is edited in place under its own name, anything else is listed read-only.
+// Devices as a destination are their addresses (the firewall has no
+// destination MAC: a routed packet carries the router's), each kept with a
+// DHCP reservation so the rule keeps pointing at the device.
 //
 // fw4 (checked on the DL-WRX36, fw4.uc parse_rule): weekdays is a string of
 // day names or prefixes ("Mon Tue"), start_time/stop_time are H[H]:MM[:SS] in
@@ -14,6 +18,7 @@ import { bool, diffSection, list, sectionsOfType, str, type UciOp } from '../api
 import { isIPv4, parseCidr } from '../lib/ip';
 import { isMac, normalizeMac } from '../lib/mac';
 import { isPortSpec, normalizeBlockRules } from './firewall';
+import { clientSettings, clientSettingsOps, displayName, type Client } from './clients';
 import type { Subnet } from './network';
 import { internetZone, zoneList, zoneOfNetwork } from './policy';
 
@@ -34,8 +39,10 @@ export interface TrafficRuleDraft {
   macs: string[];
   /** Addresses or subnets, space separated. */
   srcIp: string;
-  dest: 'internet' | 'network' | 'ip';
+  dest: 'internet' | 'network' | 'ip' | 'devices';
   destNetwork: string;
+  /** Lowercase MACs (the DHCP identity) of the devices a rule goes to. */
+  destMacs: string[];
   destIp: string;
   proto: RuleProto;
   /** Ports and ranges, space separated; tcp/udp only. */
@@ -55,7 +62,7 @@ export interface TrafficRule {
   managed: boolean;
   enabled: boolean;
   target: string;
-  /** Set when netui wrote it and it still reads back as a draft. */
+  /** Set when the form can say it in full (netui's own, or one made elsewhere that fits). */
   draft?: TrafficRuleDraft;
   /** Written by another part of netui: where it is managed. */
   owner?: RuleOwner;
@@ -75,6 +82,7 @@ export function ruleOwner(s: UciSection): RuleOwner | undefined {
   if (id.startsWith('netui_tailscale_')) return { label: 'Tailscale', href: '/settings/vpn' };
   if (/^netui_wg/.test(id) || name.startsWith('netui: WireGuard')) return { label: 'VPN Server', href: '/settings/vpn' };
   if (id.startsWith('netui_dns_') || name.startsWith('netui: router DNS')) return { label: 'Routing & DNS', href: '/settings/routing' };
+  if (id.startsWith('netui_share_') || id.startsWith('netui_mdns_')) return { label: 'Sharing', href: '/settings/security/sharing' };
   if (name.startsWith('netui: DMZ')) return { label: 'DMZ', href: '/settings/security/forwards' };
   if (id.startsWith('netui_') || name.startsWith('netui: ')) return { label: 'netui', href: '/settings/security' };
   return undefined;
@@ -85,6 +93,9 @@ export interface RuleCtx {
   subnets: Subnet[];
   /** The network config: which zones lead to the internet (a VPN server's does not). */
   network?: UciConfig;
+  /** Devices as a destination: their addresses and reservations. */
+  clients?: Client[];
+  dhcp?: UciConfig;
 }
 
 export function newTrafficRule(network = 'lan'): TrafficRuleDraft {
@@ -98,6 +109,7 @@ export function newTrafficRule(network = 'lan'): TrafficRuleDraft {
     srcIp: '',
     dest: 'internet',
     destNetwork: '',
+    destMacs: [],
     destIp: '',
     proto: 'all',
     port: '',
@@ -120,6 +132,12 @@ function networkMatch(network: string, ctx: RuleCtx): { zone?: string; ip: strin
 const splitList = (v: string) => v.split(/[\s,]+/).filter(Boolean);
 const hasPorts = (p: RuleProto) => p === 'tcp udp' || p === 'tcp' || p === 'udp';
 
+/** The address a device is reached at: its reservation, else the one it has now (reserved by trafficRuleOps). */
+export function deviceAddress(mac: string, ctx: RuleCtx): string | undefined {
+  const c = ctx.clients?.find((x) => x.mac === mac);
+  return c?.reservation?.ip ?? c?.ip;
+}
+
 export function ruleValues(d: TrafficRuleDraft, ctx: RuleCtx): Record<string, UciValue> {
   const src = d.source === 'network' ? networkMatch(d.srcNetwork, ctx) : { zone: '*', ip: d.source === 'ip' ? d.srcIp : '' };
   const dest =
@@ -127,7 +145,9 @@ export function ruleValues(d: TrafficRuleDraft, ctx: RuleCtx): Record<string, Uc
       ? { zone: internetZone(ctx.fw, ctx.network), ip: '' }
       : d.dest === 'network'
         ? networkMatch(d.destNetwork, ctx)
-        : { zone: '*', ip: d.destIp };
+        : d.dest === 'devices'
+          ? { zone: '*', ip: d.destMacs.map((m) => deviceAddress(m, ctx) ?? '').join(' ') }
+          : { zone: '*', ip: d.destIp };
   const timed = d.schedule === 'custom';
   return {
     name: `${RULE_PREFIX}${d.name.trim()}`.slice(0, 64),
@@ -146,11 +166,26 @@ export function ruleValues(d: TrafficRuleDraft, ctx: RuleCtx): Record<string, Uc
   };
 }
 
+/** Reservations for destination devices that have none yet: the rule names their address. */
+function keepOps(d: TrafficRuleDraft, ctx: RuleCtx): UciOp[] {
+  if (d.dest !== 'devices' || !ctx.dhcp) return [];
+  return d.destMacs.flatMap((m) => {
+    const c = ctx.clients?.find((x) => x.mac === m);
+    return c && !c.reservation?.ip && c.ip ? clientSettingsOps({ ...clientSettings(c), fixedIp: true, ip: c.ip }, c, ctx.dhcp!) : [];
+  });
+}
+
 export function trafficRuleOps(d: TrafficRuleDraft, section: string | undefined, ctx: RuleCtx): UciOp[] {
   const values = ruleValues(d, ctx);
-  if (section) return diffSection('firewall', section, ctx.fw[section], values);
+  if (section) {
+    const old = ctx.fw[section];
+    // A rule made elsewhere keeps its own name, and a block keeps dropping if it dropped.
+    if (!str(old?.name)?.startsWith(RULE_PREFIX)) values.name = d.name.trim();
+    if (d.action === 'block' && str(old?.target)?.toUpperCase() === 'DROP') values.target = 'DROP';
+    return [...diffSection('firewall', section, old, values), ...keepOps(d, ctx)];
+  }
   const set = Object.fromEntries(Object.entries(values).filter(([, v]) => v.length > 0));
-  return [{ op: 'add', config: 'firewall', type: 'rule', values: set }];
+  return [{ op: 'add', config: 'firewall', type: 'rule', values: set }, ...keepOps(d, ctx)];
 }
 
 // ---------------------------------------------------------------------------
@@ -182,7 +217,8 @@ export function readDraft(s: UciSection, ctx: RuleCtx): TrafficRuleDraft | undef
   const target = (str(s.target) ?? '').toUpperCase();
   if (target !== 'REJECT' && target !== 'DROP' && target !== 'ACCEPT') return undefined;
   const d = newTrafficRule();
-  d.name = (str(s.name) ?? '').slice(RULE_PREFIX.length);
+  const name = str(s.name) ?? '';
+  d.name = name.startsWith(RULE_PREFIX) ? name.slice(RULE_PREFIX.length) : name;
   d.enabled = bool(s.enabled, true);
   d.action = target === 'ACCEPT' ? 'allow' : 'block';
 
@@ -206,8 +242,15 @@ export function readDraft(s: UciSection, ctx: RuleCtx): TrafficRuleDraft | undef
   const destIps = list(s.dest_ip);
   if (destZone === internetZone(ctx.fw, ctx.network) && destIps.length === 0) d.dest = 'internet';
   else if (destZone === '*' && destIps.length) {
-    d.dest = 'ip';
-    d.destIp = destIps.join(' ');
+    // Every address reserved for a known device: those devices.
+    const devices = destIps.map((ip) => ctx.clients?.find((c) => c.reservation?.ip === ip));
+    if (devices.every((c) => !!c)) {
+      d.dest = 'devices';
+      d.destMacs = devices.map((c) => c!.mac);
+    } else {
+      d.dest = 'ip';
+      d.destIp = destIps.join(' ');
+    }
   } else {
     const n = networkFor(destZone, destIps, ctx);
     if (!n) return undefined;
@@ -258,8 +301,9 @@ export function normalizeTrafficRules(ctx: RuleCtx): TrafficRule[] {
         managed,
         enabled: bool(s.enabled, true),
         target: (str(s.target) ?? 'DROP').toUpperCase(),
-        draft: managed ? readDraft(s, ctx) : undefined,
         owner: managed ? undefined : ruleOwner(s),
+        // netui's other pages write rules of their own: changed there, never here.
+        draft: managed || !ruleOwner(s) ? readDraft(s, ctx) : undefined,
         raw: s,
       };
     });
@@ -291,6 +335,13 @@ export function validateTrafficRule(d: TrafficRuleDraft, ctx: RuleCtx): Partial<
     if (!ctx.subnets.some((s) => s.network === d.destNetwork)) e.destNetwork = 'Choose a network.';
     else if (!zoneOfNetwork(ctx.fw, d.destNetwork)) e.destNetwork = 'This network has no firewall zone.';
     else if (d.source === 'network' && d.destNetwork === d.srcNetwork) e.destNetwork = 'Pick a different network than the source.';
+  } else if (d.dest === 'devices') {
+    const missing = d.destMacs.find((m) => !deviceAddress(m, ctx));
+    if (d.destMacs.length === 0) e.destMacs = 'Choose at least one device.';
+    else if (missing) {
+      const c = ctx.clients?.find((x) => x.mac === missing);
+      e.destMacs = `${c ? displayName(c) : missing} has no address yet.`;
+    } else if (!ctx.dhcp) e.destMacs = 'Still reading the DHCP settings.';
   } else if (d.dest === 'ip' && (splitList(d.destIp).length === 0 || !splitList(d.destIp).every(validAddress))) {
     e.destIp = 'IPv4 addresses or subnets, e.g. 203.0.113.5 or 10.0.0.0/8.';
   }
