@@ -8,8 +8,8 @@ import { IconGlobe, IconNetwork, IconRouter, IconServer } from '../../components
 import { More } from '../../components/Reach';
 import { Card, Empty, Pill } from '../../components/ui';
 
-// "Open to the Internet": everything the internet can reach, from the Access
-// Map's own paths (model/exposure.ts). A row focuses the map on it.
+// "Open to the Internet" (its own tab): everything the internet can reach, from
+// the Access Map's own paths (model/exposure.ts). A row opens the map on it.
 
 /** Where an opening is closed: the port forwards, the device's own requests (UPnP), or the rule that opens it. */
 function closeAt(p: Path): { label: string; tab?: 'forwards' | 'rules'; href?: string }[] {

@@ -1,6 +1,6 @@
 import { lazy, Suspense } from 'preact/compat';
 import { useEffect, useMemo, useState } from 'preact/hooks';
-import { useParams } from 'wouter-preact';
+import { useLocation, useParams } from 'wouter-preact';
 import type { UciConfig } from '../../api/types';
 import { useUci } from '../../api/queries';
 import { useApply } from '../../api/useApply';
@@ -49,6 +49,7 @@ import { DmzCard } from './Dmz';
 
 const ApprovalTab = lazy(() => import('./ApprovalTab').then((m) => ({ default: m.ApprovalTab })));
 const SharingTab = lazy(() => import('./SharingTab').then((m) => ({ default: m.SharingTab })));
+const InternetTab = lazy(() => import('./InternetTab').then((m) => ({ default: m.InternetTab })));
 const AccessMapTab = lazy(() => import('./AccessMapTab').then((m) => ({ default: m.AccessMapTab })));
 
 /** Zone that holds the destination address, so forwards to a guest network go to its zone. */
@@ -236,7 +237,7 @@ function PortForwardForm({
   );
 }
 
-type Tab = 'policies' | 'sharing' | 'approval' | 'rules' | 'forwards' | 'filtering' | 'blocked' | 'access';
+type Tab = 'policies' | 'sharing' | 'approval' | 'rules' | 'forwards' | 'filtering' | 'blocked' | 'access' | 'internet';
 
 const TABS: { value: Tab; label: string }[] = [
   { value: 'policies', label: 'Policies' },
@@ -247,6 +248,7 @@ const TABS: { value: Tab; label: string }[] = [
   { value: 'blocked', label: 'Blocked Devices' },
   { value: 'approval', label: 'New Devices' },
   { value: 'access', label: 'Access Map' },
+  { value: 'internet', label: 'Open to the Internet' },
 ];
 
 function Loading() {
@@ -354,12 +356,25 @@ export function FirewallPage() {
   const apply = useApply();
   // /settings/security/access/device:<mac> opens the Access Map on that device.
   const params = useParams<{ tab?: string; focus?: string }>();
-  const linked = TABS.some((t) => t.value === params.tab) ? (params.tab as Tab) : undefined;
+  // The list of what is open to the internet was a view of the Access Map (/access/internet) before it had a tab.
+  const linked =
+    params.tab === 'access' && params.focus === 'internet'
+      ? 'internet'
+      : TABS.some((t) => t.value === params.tab)
+        ? (params.tab as Tab)
+        : undefined;
   const [tab, setTab] = useState<Tab>(linked ?? 'policies');
-  // A link to another tab while this page is open (a rule's owner, search).
+  // Each tab is a page of its own, with its own address (a link, Back, the same line clicked twice).
+  const [, navigate] = useLocation();
+  const go = (t: Tab) => {
+    setTab(t);
+    navigate(`/settings/security/${t}`);
+  };
+  // A link to another tab while this page is open (a rule's owner, search, a line of
+  // the internet list): also when only the part after the tab changed.
   useEffect(() => {
     if (linked) setTab(linked);
-  }, [linked]);
+  }, [linked, params.focus]);
   // (The router already decoded the segment once; a stray "%" must not take the page down.)
   let focus: string | undefined;
   try {
@@ -383,13 +398,17 @@ export function FirewallPage() {
     <Page title="Firewall & Security" subtitle="Who can reach what, zone policies, sharing between networks, traffic rules, port forwarding and content filtering">
       <LoadError error={error} />
       <div class="mb-4">
-        <Tabs flush value={tab} onChange={setTab} tabs={TABS} />
+        <Tabs flush value={tab} onChange={go} tabs={TABS} />
       </div>
       {!fw || networkQuery.isLoading ? (
         <Loading />
       ) : tab === 'access' ? (
         <Suspense fallback={<Loading />}>
-          <AccessMapTab key={focus} fw={fw} subnets={subnets} clients={clients} uiZone={uiZone} initialFocus={focus} onTab={setTab} />
+          <AccessMapTab key={focus} fw={fw} subnets={subnets} clients={clients} uiZone={uiZone} initialFocus={focus} onTab={go} />
+        </Suspense>
+      ) : tab === 'internet' ? (
+        <Suspense fallback={<Loading />}>
+          <InternetTab fw={fw} subnets={subnets} clients={clients} uiZone={uiZone} onTab={go} />
         </Suspense>
       ) : tab === 'policies' ? (
         <PolicyTab fw={fw} uiZone={uiZone} network={network} />

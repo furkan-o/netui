@@ -14,14 +14,14 @@ beforeEach(() => {
 });
 
 describe('Access Map', () => {
-  it('sums up the LAN in plain words, on the last tab', async () => {
+  it('sums up the LAN in plain words, on the last tabs', async () => {
     renderApp('#/settings/security');
     const policies = await screen.findByRole('tab', { name: 'Policies', selected: true });
     const tabs = within(policies.closest('[role="tablist"]') as HTMLElement)
       .getAllByRole('tab')
       .map((t) => t.textContent);
     expect(tabs[0]).toBe('Policies');
-    expect(tabs.at(-1)).toBe('Access Map');
+    expect(tabs.slice(-2)).toEqual(['Access Map', 'Open to the Internet']);
     expect(tabs[1]).toBe('Sharing');
     fireEvent.click(screen.getByRole('tab', { name: 'Access Map' }));
     // The recording forwards two ports into the LAN.
@@ -85,26 +85,29 @@ describe('Client panel Access tab', () => {
     expect(link.getAttribute('href')).toContain('/settings/security/access/device%3A02%3A4e%3A55%3A00%3A01%3A10');
   });
 
-  it('keeps what the internet can reach in a view of its own, and goes from a line to that device on the map', async () => {
+  it('keeps what the internet can reach on a tab of its own, and goes from a line to that device on the map', async () => {
     renderApp('#/settings/security/access');
     // The map follows the network or device picked; the list for the whole router is not on it.
     await screen.findByRole('combobox', { name: 'Show access for' });
     expect(screen.queryByRole('heading', { name: 'Open to the Internet' })).toBeNull();
-    // The switch says how many things are open: the recording forwards a port to the laptop.
-    const toList = await screen.findByRole('tab', { name: /Open to the Internet\s*[1-9]/ });
-    fireEvent.click(toList);
+    fireEvent.click(screen.getByRole('tab', { name: 'Open to the Internet' }));
     const card = (await screen.findByRole('heading', { name: 'Open to the Internet' })).closest('section')!;
     expect(screen.queryByRole('combobox', { name: 'Show access for' })).toBeNull();
+    // The recording forwards a port to the laptop.
     const row = await within(card).findByRole('button', { name: /laptop/ });
     expect(row.textContent).toMatch(/Device on LAN/);
     fireEvent.click(row);
     expect(await screen.findByRole('combobox', { name: 'Show access for' })).toHaveProperty('value', 'device:02:4e:55:00:01:10');
+    expect(screen.getByRole('tab', { name: 'Access Map' })).toHaveProperty('ariaSelected', 'true');
     expect(screen.queryByRole('heading', { name: 'Open to the Internet' })).toBeNull();
   });
 
-  it('opens on that list from a link', async () => {
-    renderApp('#/settings/security/access/internet');
-    expect(await screen.findByRole('heading', { name: 'Open to the Internet' })).toBeTruthy();
-    expect(screen.getByRole('tab', { name: /Open to the Internet/ })).toHaveProperty('ariaSelected', 'true');
+  it('opens that tab from a link, also from the address it had on the Access Map', async () => {
+    for (const link of ['#/settings/security/internet', '#/settings/security/access/internet']) {
+      const { unmount } = renderApp(link);
+      expect(await screen.findByRole('heading', { name: 'Open to the Internet' })).toBeTruthy();
+      expect(screen.getByRole('tab', { name: 'Open to the Internet' })).toHaveProperty('ariaSelected', 'true');
+      unmount();
+    }
   });
 });

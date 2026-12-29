@@ -480,10 +480,8 @@ devices behind them, and those are never held; and a device can copy the
 hardware address of an approved one. This is a gate, not a lock: the WiFi
 password stays the lock.
 
-The Access Map has two views, with a switch at the top. **One Network or
-Device** is the map described above. **Open to the Internet** (the switch
-shows how many things are) lists everything on any of your networks that the
-internet can start a connection to: the router's
+**Open to the Internet** (the tab next to the Access Map) lists everything on
+any of your networks that the internet can start a connection to: the router's
 own services, each device a port forward or the DMZ opens, ports devices
 opened for themselves, and whole networks a rule opens (over IPv6, say), with
 the services attackers try first marked in red. It is read from the settings,

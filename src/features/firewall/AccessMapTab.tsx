@@ -1,5 +1,3 @@
-import { internetExposure } from '../../model/exposure';
-import { ExposureCard } from './ExposureCard';
 import { BlockedAttempts } from '../../components/BlockedAttempts';
 import { useMemo, useState } from 'preact/hooks';
 import type { UciConfig } from '../../api/types';
@@ -8,7 +6,7 @@ import { AccessDiagram, AccessLegend, EdgeLabel } from '../../components/AccessD
 import { accessNodes, edgeKind, rowsOf } from '../../components/accessNodes';
 import { IconCheckCircle, IconGlobe, IconNetwork, IconSearch, IconShield, IconWarning } from '../../components/icons';
 import { ClientIcon } from '../../components/ClientIcon';
-import { Banner, Button, Card, cx, Field, Pill, Segmented } from '../../components/ui';
+import { Banner, Button, Card, cx, Field, Pill } from '../../components/ui';
 import { NatNotice } from '../../components/NatNotice';
 import { useAccessContext } from '../../model/accessHooks';
 import {
@@ -506,12 +504,12 @@ function GridCard({ ctx, focus, onFocus }: { ctx: AccessContext; focus: Place; o
 }
 
 /** What the map cannot see, said once and plainly. */
-function NotOnMap({ ctx }: { ctx: AccessContext }) {
+export function NotOnMap({ ctx, what = 'map' }: { ctx: AccessContext; what?: 'map' | 'list' }) {
   const notes = accessCaveats(ctx);
   return (
-    <Card title="What This Map Does Not See" icon={<IconWarning size={15} />}>
+    <Card title={`What This ${what === 'map' ? 'Map' : 'List'} Does Not See`} icon={<IconWarning size={15} />}>
       <p class="mb-2 text-fg/80">
-        The map is read from the firewall's configuration: zones, traffic rules, forwardings and port forwards, the way the firewall
+        The {what} is read from the firewall's configuration: zones, traffic rules, forwardings and port forwards, the way the firewall
         evaluates them. It does not watch traffic. These can change the picture:
       </p>
       <ul class="list-disc space-y-1 pl-5 text-fg/80">
@@ -520,6 +518,25 @@ function NotOnMap({ ctx }: { ctx: AccessContext }) {
         ))}
       </ul>
     </Card>
+  );
+}
+
+/** Said on both the map and the list of what is open to the internet. */
+export function AccessNotices({ staged, accessPoint }: { staged: boolean; accessPoint: boolean }) {
+  return (
+    <>
+      {staged && (
+        <Banner tone="warn" role="status">
+          The firewall has changes that are not applied yet. This shows the firewall as it will be once they are.
+        </Banner>
+      )}
+      {accessPoint && (
+        <Banner tone="accent" role="status">
+          This router gets its internet through its LAN: it works as an access point. "Internet" here is its unused WAN port; what reaches
+          your devices from the internet is decided by the router in front of it.
+        </Banner>
+      )}
+    </>
   );
 }
 
@@ -547,9 +564,6 @@ export function AccessMapTab({
   const valid = (p: Place | undefined): p is Place =>
     !!p && ((p.kind === 'network' && networks.includes(p.network)) || (p.kind === 'device' && clients.some((c) => c.mac === p.mac)));
   const focus = valid(wanted) ? wanted : defaultFocus(ctx);
-  // /settings/security/access/internet opens the list of what the internet can reach.
-  const [view, setView] = useState<'map' | 'internet'>(initialFocus === 'internet' ? 'internet' : 'map');
-  const open = useMemo(() => internetExposure(ctx), [ctx]);
   const [selected, setSelected] = useState<string | undefined>();
   const [foldBlocked, setFoldBlocked] = useState(true);
   const [purposes, setPurpose] = usePurposes();
@@ -589,66 +603,10 @@ export function AccessMapTab({
       ),
   };
 
-  // Two views: one network or device and everything around it (the map), or
-  // the whole router at once from the internet's side.
-  const views = (
-    <Segmented
-      label="View"
-      value={view}
-      onChange={setView}
-      options={[
-        { value: 'map', label: 'One Network or Device' },
-        {
-          value: 'internet',
-          label: (
-            <>
-              Open to the Internet <span class="text-faint tabular-nums">{open.length}</span>
-            </>
-          ),
-        },
-      ]}
-    />
-  );
-  const notices = (
-    <>
-      {staged && (
-        <Banner tone="warn" role="status">
-          The firewall has changes that are not applied yet. This shows the firewall as it will be once they are.
-        </Banner>
-      )}
-      {accessPoint && (
-        <Banner tone="accent" role="status">
-          This router gets its internet through its LAN: it works as an access point. "Internet" here is its unused WAN port; what reaches
-          your devices from the internet is decided by the router in front of it.
-        </Banner>
-      )}
-    </>
-  );
-
-  if (view === 'internet') {
-    return (
-      <div class="space-y-4">
-        {views}
-        {notices}
-        <ExposureCard
-          items={open}
-          onFocus={(p) => {
-            if (p.kind === 'router') return onTab('policies');
-            setView('map');
-            pick(p);
-          }}
-          onTab={onTab}
-          behindNat={!!exposure && exposure.scope !== 'public'}
-        />
-        <NotOnMap ctx={ctx} />
-      </div>
-    );
-  }
+  const notices = <AccessNotices staged={staged} accessPoint={accessPoint} />;
 
   return (
     <div class="space-y-4">
-      {/* The switch stays where it is in both views; what belongs to the map comes under it. */}
-      {views}
       <div class="max-w-xs">
         <FocusPicker value={focus} onChange={(p) => pick(p)} networks={networks} clients={clients} />
       </div>
