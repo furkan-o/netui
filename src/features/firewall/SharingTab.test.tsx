@@ -230,4 +230,20 @@ describe('Sharing', () => {
     await openSharing();
     expect(await screen.findByText(/apps will not find it by name yet/)).toBeTruthy();
   });
+
+  it('says when a shared device only leases its address, and keeps it for it', async () => {
+    // The speaker has no reservation in this setup: DHCP could give 192.168.10.104 to another device.
+    router.configs.firewall!.netui_share_print_1 = {
+      '.name': 'netui_share_print_1', '.type': 'rule', '.anonymous': false, '.index': 99,
+      name: 'LAN can print and scan on kitchen-speaker', src: 'lan', dest: 'iot', dest_ip: ['192.168.10.104'],
+      proto: 'tcp', dest_port: ['80', '443', '515', '631', '9100'], target: 'ACCEPT',
+    } as never;
+    await openSharing();
+    const item = (await screen.findByText('LAN can print and scan on kitchen-speaker')).closest('li')!;
+    await waitFor(() => expect(item.textContent).toContain('Not fixed'));
+    fireEvent.click(within(item).getByRole('button', { name: 'Keep for kitchen-speaker' }));
+    await applyReviewed();
+    const hosts = Object.values(router.configs.dhcp!).filter((x) => x['.type'] === 'host');
+    expect(hosts).toContainEqual(expect.objectContaining({ mac: [SPEAKER.toUpperCase()], ip: '192.168.10.104' }));
+  });
 });

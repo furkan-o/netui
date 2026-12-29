@@ -226,6 +226,22 @@ describe('Firewall & Security', () => {
     expect(screen.queryByText('old-name can print and scan on LAN')).toBeNull();
   });
 
+  it('edits a rule made in LuCI in place, under its own name', async () => {
+    router.configs.firewall!.luci_kids = {
+      '.name': 'luci_kids', '.type': 'rule', '.anonymous': true, '.index': 97,
+      name: 'Kids-no-internet', src: 'lan', dest: 'wan', proto: 'all', target: 'DROP',
+    } as never;
+    await openTab('Traffic Rules');
+    const row = (await screen.findByText('Kids-no-internet')).closest('tr')!;
+    expect(row.hasAttribute('data-clickable')).toBe(true);
+    fireEvent.click(row);
+    const drawer = await screen.findByRole('complementary', { name: 'Kids-no-internet' });
+    fireEvent.click(within(drawer).getByRole('switch', { name: 'Enabled' }));
+    fireEvent.click(within(drawer).getByRole('button', { name: 'Apply Changes' }));
+    await applyReviewed();
+    expect(router.configs.firewall!.luci_kids).toMatchObject({ name: 'Kids-no-internet', target: 'DROP', enabled: '0' });
+  });
+
   it('points a share to the Sharing tab', async () => {
     router.configs.firewall!.netui_share_print_1 = {
       '.name': 'netui_share_print_1', '.type': 'rule', '.anonymous': false, '.index': 99,

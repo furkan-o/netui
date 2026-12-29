@@ -100,6 +100,12 @@ describe('Client panel Access tab', () => {
     expect(await screen.findByRole('combobox', { name: 'Show access for' })).toHaveProperty('value', 'device:02:4e:55:00:01:10');
     expect(screen.getByRole('tab', { name: 'Access Map' })).toHaveProperty('ariaSelected', 'true');
     expect(screen.queryByRole('heading', { name: 'Open to the Internet' })).toBeNull();
+    // Back to the list and the same line again: the address changes with each tab, so it opens the map again.
+    fireEvent.click(screen.getByRole('tab', { name: 'Open to the Internet' }));
+    expect(location.hash).toBe('#/settings/security/internet');
+    const again = (await screen.findByRole('heading', { name: 'Open to the Internet' })).closest('section')!;
+    fireEvent.click(await within(again).findByRole('button', { name: /laptop/ }));
+    expect(await screen.findByRole('combobox', { name: 'Show access for' })).toHaveProperty('value', 'device:02:4e:55:00:01:10');
   });
 
   it('opens that tab from a link, also from the address it had on the Access Map', async () => {
