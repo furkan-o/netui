@@ -352,7 +352,8 @@ Click a device to:
 - **Give it a fixed address** (*Fixed IP address*), which a printer, a game
   console or anything you forward ports to needs. Below it netui lists what
   uses that address (shares, traffic rules, port forwards, the DMZ, the VPN
-  service's chosen devices, a device's internet choice). Change the address
+  service's chosen devices, a device's internet choice, local DNS names, who
+  may open ports through UPnP). Change the address
   and they all move with it, in the same change; turn it off and netui shows
   which ones stay behind at the old address. Renaming it (*Alias*) also
   renames the shares that mention it, so LuCI and Change History say the
@@ -428,6 +429,10 @@ move a wired device that is alone on one of the router's ports with its port,
 make new devices wait for approval and count blocked attempts.
 
 The review says in plain words what will change, above the list of settings.
+A device that moves gets a new address: if a port forward, a share or a DNS
+name points at its old one, the review names it. Once the device is on its
+new network, change its fixed address (Client Devices, **Settings**) to one
+there and they all follow.
 After it the networks, their WiFi, firewall and shares are in place (on your
 access points too), and WiFi restarts once. **Devices do not move by themselves**: the last page
 has a card per group with its WiFi as a code a phone can scan, and a
@@ -448,7 +453,9 @@ does not, and **Share** writes one firewall rule. A share works one way: the
 other side can answer, but cannot start anything itself. Casting needs many
 kinds of connection, so that share opens all of them to the one device. A
 device that is shared gets a fixed address so the rule keeps pointing at it.
-**Shared Now** lists every share; click one to see it in the check above. The
+**Shared Now** lists every share; click one to see it in the check above.
+Blocks win over shares: where a traffic rule blocks the two, or a device is
+blocked, a share does not open anything, and netui says so. The
 answer reads the firewall's settings; it is not a live test.
 
 Apps find TVs, speakers and printers by name, and those names stay on their
@@ -599,7 +606,8 @@ address) or addresses, and go to the internet, a network, chosen devices or
 addresses. Devices as a destination are matched by their address, because a
 connection between networks passes the router and no longer carries the
 device's hardware address; netui gives each one a fixed address so the rule
-keeps finding it. Click a rule to change it: also one made in LuCI, as long
+keeps finding it (IPv4 only: to block IPv6 too, choose the device's network).
+A new or changed block always comes ahead of your shares. Click a rule to change it: also one made in LuCI, as long
 as netui can show all of it (it keeps its name). Rules that another page
 writes (a share, the VPN service, the DMZ) say where to change them, and
 rules netui cannot show in full link to LuCI.
