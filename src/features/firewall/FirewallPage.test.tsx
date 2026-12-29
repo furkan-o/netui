@@ -211,13 +211,29 @@ describe('Firewall & Security', () => {
     await waitFor(() => expect(screen.getByText('Game').closest('tr')!.textContent).not.toContain('Not fixed'));
   });
 
+  it('names the device behind an address, and a share by today’s names', async () => {
+    const fw = router.configs.firewall!;
+    fw.r_ip = { '.name': 'r_ip', '.type': 'rule', '.anonymous': true, '.index': 98, name: 'netui: rule To laptop', src: 'lan', dest: '*', dest_ip: ['10.231.1.192'], proto: 'all', target: 'REJECT' } as never;
+    fw.netui_share_print_1 = {
+      '.name': 'netui_share_print_1', '.type': 'rule', '.anonymous': false, '.index': 99,
+      name: 'old-name can print and scan on LAN', src: 'lan', src_mac: ['02:4E:55:00:01:10'], dest: 'lan', proto: 'tcp', target: 'ACCEPT',
+    } as never;
+    await openTab('Traffic Rules');
+    const row = (await screen.findByText('To laptop')).closest('tr')!;
+    expect(row.textContent).toContain('10.231.1.192');
+    expect(row.textContent).toContain('netui-client-phone');
+    expect(await screen.findByText('laptop can print and scan on LAN')).toBeTruthy();
+    expect(screen.queryByText('old-name can print and scan on LAN')).toBeNull();
+  });
+
   it('points a share to the Sharing tab', async () => {
     router.configs.firewall!.netui_share_print_1 = {
       '.name': 'netui_share_print_1', '.type': 'rule', '.anonymous': false, '.index': 99,
       name: 'IoT can print and scan on laptop', src: 'lan', dest: 'lan', dest_ip: ['10.231.1.50'], proto: 'tcp', target: 'ACCEPT',
     } as never;
     await openTab('Traffic Rules');
-    const row = (await screen.findByText('IoT can print and scan on laptop')).closest('tr')!;
+    // Said with today's names: the rule's source is the LAN zone.
+    const row = (await screen.findByText('LAN can print and scan on laptop')).closest('tr')!;
     expect(row.hasAttribute('data-clickable')).toBe(false);
     expect(within(row).getByRole('link', { name: /Change in Sharing/ }).getAttribute('href')).toMatch(/sharing$/);
   });

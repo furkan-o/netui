@@ -166,7 +166,8 @@ interface Endpoint {
 
 function clientFor(p: Party, clients: Client[]): Client | undefined {
   if (p.kind !== 'device') return undefined;
-  if (p.mac) return clients.find((c) => c.mac === p.mac);
+  // A share names the MAC the router hears: behind a repeater, the repeater's WiFi address.
+  if (p.mac) return clients.find((c) => c.mac === p.mac) ?? clients.find((c) => frameMac(c) === p.mac);
   return clients.find((c) => c.reservation?.ip === p.ip) ?? clients.find((c) => c.ip === p.ip);
 }
 
@@ -299,8 +300,30 @@ function nextSection(fw: UciConfig, verb: ShareVerb): string {
 /** Whether a zone holds networks besides this one, so a rule needs its subnet. */
 const shared = (z: Zone, network: string) => z.networks.some((n) => n !== network);
 
+/** "<who> can <verb> <what>" with the devices' names as they are now (a share's stored name is from when it was made). */
 export function sentence(d: ShareDraft, ctx: ShareContext): string {
   return `${partyLabel(d.src, ctx)} can ${VERBS[d.verb].phrase} ${partyLabel(d.dest, ctx)}`;
+}
+
+/** The sentence for a share section, by its section name; undefined for anything else. */
+export function shareSentenceOf(section: string, ctx: ShareContext): string | undefined {
+  const s = sharesOf(ctx.fw, ctx.subnets).find((x) => x.section === section);
+  // A side netui cannot name (a zone without networks): the stored name says more.
+  return s && partyLabel(s.src, ctx) && partyLabel(s.dest, ctx) ? sentence(s, ctx) : undefined;
+}
+
+/**
+ * A device gets a new name: shares that name it say so in their stored name
+ * too (what LuCI and Change History show), in the same change.
+ */
+export function renameShareOps(c: Client, name: string, ctx: ShareContext): UciOp[] {
+  if (!name || name === displayName(c)) return [];
+  const renamed = { ...ctx, clients: ctx.clients.map((x) => (x.mac === c.mac ? { ...x, name } : x)) };
+  return sharesOf(ctx.fw, ctx.subnets).flatMap((s) => {
+    const names = [s.src, s.dest].some((p) => clientFor(p, ctx.clients)?.mac === c.mac);
+    const now = sentence(s, renamed);
+    return names && now !== s.name ? [{ op: 'set' as const, config: 'firewall', section: s.section, values: { name: now } }] : [];
+  });
 }
 
 /**

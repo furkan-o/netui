@@ -354,7 +354,11 @@ Click a device to:
   uses that address (shares, traffic rules, port forwards, the DMZ, the VPN
   service's chosen devices, a device's internet choice). Change the address
   and they all move with it, in the same change; turn it off and netui shows
-  which ones stay behind at the old address.
+  which ones stay behind at the old address. Renaming it (*Alias*) also
+  renames the shares that mention it, so LuCI and Change History say the
+  new name too; netui itself always describes shares and rules with the
+  names devices have now, and names the device behind an address in the
+  Traffic Rules list.
 - **See what it is doing:** current speed, data used this session (and this
   month, with usage history turned on), and its open connections.
 - **Reconnect** it (WiFi devices), which helps when it is stuck.

@@ -31,6 +31,13 @@ describe('rules that name an address', () => {
       'Internet choice for one device',
     ]);
     expect(addressUsers('192.168.1.5', { firewall })).toEqual([{ config: 'firewall', section: 'other', label: 'Traffic rule: Elsewhere' }]);
+    // With the devices known, a share is said with today's names.
+    const subnets: Subnet[] = [{ network: 'lan', address: '192.168.1.0', prefix: 24, gateway: '192.168.1.1' }];
+    const tv = { mac: 'aa:00:00:00:00:01', ip: '192.168.1.50', name: 'big-tv', network: 'lan' } as Client;
+    const zoned = { ...firewall, z: sec('z', 'zone', { name: 'lan', network: ['lan'] }), netui_share_cast_1: sec('netui_share_cast_1', 'rule', { name: 'LAN can cast and stream to tv', src: 'lan', dest: 'lan', dest_ip: ['192.168.1.50'] }) };
+    expect(addressUsers('192.168.1.50', { firewall: zoned, clients: [tv], subnets })[0]!.label).toBe('Share: LAN can cast and stream to big-tv');
+    // A side it cannot name keeps the stored sentence.
+    expect(addressUsers('192.168.1.50', { firewall, clients: [tv], subnets })[0]!.label).toBe('Share: LAN can cast and stream to tv');
     expect(addressUsers('', { firewall })).toEqual([]);
   });
 

@@ -14,12 +14,16 @@ import { inSubnet, isIPv4 } from '../lib/ip';
 import { clientSettings, clientSettingsOps, displayName, type Client } from './clients';
 import { DMZ_NAME } from './firewall';
 import type { Subnet } from './network';
+import { shareSentenceOf } from './sharing';
 import { RULE_PREFIX, ruleOwner } from './trafficRules';
 
 export interface AddressConfigs {
   firewall?: UciConfig;
   network?: UciConfig;
   mwan3?: UciConfig;
+  /** Shares are described with today's device names when these are given. */
+  clients?: Client[];
+  subnets?: Subnet[];
 }
 
 export interface AddressUse {
@@ -30,7 +34,7 @@ export interface AddressUse {
 }
 
 /** Which options of which section types can name a device. */
-const WHERE: { config: keyof AddressConfigs; types: string[]; keys: string[] }[] = [
+const WHERE: { config: 'firewall' | 'network' | 'mwan3'; types: string[]; keys: string[] }[] = [
   { config: 'firewall', types: ['rule', 'redirect'], keys: ['src_ip', 'dest_ip'] },
   { config: 'network', types: ['rule', 'rule6'], keys: ['src', 'dest'] },
   { config: 'mwan3', types: ['rule'], keys: ['src_ip'] },
@@ -39,12 +43,15 @@ const WHERE: { config: keyof AddressConfigs; types: string[]; keys: string[] }[]
 /** The address itself, or the address as a one-host prefix. */
 const names = (v: string, ip: string) => v === ip || v === `${ip}/32`;
 
-function label(config: AddressUse['config'], s: UciSection): string {
+function label(config: AddressUse['config'], s: UciSection, cfg: AddressConfigs): string {
   const name = str(s.name) ?? '';
   if (config === 'mwan3') return 'Internet choice for one device';
   if (config === 'network') return s['.name'].startsWith('netui_vpnclient_') ? 'VPN service: chosen devices' : `Routing rule ${s['.name']}`;
   if (s['.type'] === 'redirect') return name === DMZ_NAME ? 'DMZ' : `Port forward: ${name || 'Unnamed'}`;
-  if (/^netui_share_/.test(s['.name'])) return `Share: ${name}`;
+  if (/^netui_share_/.test(s['.name'])) {
+    const now = cfg.firewall && cfg.clients && cfg.subnets ? shareSentenceOf(s['.name'], { fw: cfg.firewall, clients: cfg.clients, subnets: cfg.subnets }) : undefined;
+    return `Share: ${now ?? name}`;
+  }
   if (name.startsWith(RULE_PREFIX)) return `Traffic rule: ${name.slice(RULE_PREFIX.length)}`;
   const owner = ruleOwner(s);
   return owner && owner.label !== 'netui' ? owner.label : `Traffic rule: ${name || s['.name']}`;
@@ -59,7 +66,7 @@ export function addressUsers(ip: string, cfg: AddressConfigs): AddressUse[] {
     for (const t of w.types) {
       for (const s of sectionsOfType(c, t)) {
         if (!w.keys.some((k) => list(s[k]).some((v) => names(v, ip)))) continue;
-        const l = label(w.config as AddressUse['config'], s);
+        const l = label(w.config as AddressUse['config'], s, cfg);
         if (!out.some((u) => u.label === l)) out.push({ config: w.config as AddressUse['config'], section: s['.name'], label: l });
       }
     }

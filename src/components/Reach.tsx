@@ -15,7 +15,7 @@ export function Can({ ok, children, title }: { ok: boolean | 'partly'; children:
     <span
       title={title}
       class={cx(
-        'inline-flex h-6 items-center gap-1.5 rounded-full border px-2.5 text-xs whitespace-nowrap',
+        'inline-flex h-6 max-w-full items-center gap-1.5 rounded-full border px-2.5 text-xs whitespace-nowrap',
         ok === true ? 'border-line text-fg' : ok === 'partly' ? 'border-warn/50 text-fg' : 'border-dashed border-line text-muted',
       )}
     >
@@ -29,7 +29,7 @@ export function Can({ ok, children, title }: { ok: boolean | 'partly'; children:
         <IconBlock size={12} />
       )}
       <span class="sr-only">{ok === true ? 'Yes: ' : ok === 'partly' ? 'Partly: ' : 'No: '}</span>
-      {children}
+      <span class="truncate">{children}</span>
     </span>
   );
 }

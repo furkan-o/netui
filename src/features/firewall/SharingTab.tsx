@@ -166,7 +166,10 @@ function lead(p: Path, from: string, to: string, nets: { from?: string; to?: str
 
 /** A device or network as one end of a line. */
 function PartyEnd({ p, share }: { p: Party; share: ShareContext }) {
-  const c = p.kind === 'device' ? share.clients.find((x) => x.mac === p.mac || (!!p.ip && (x.reservation?.ip === p.ip || x.ip === p.ip))) : undefined;
+  const c =
+    p.kind === 'device'
+      ? share.clients.find((x) => (!!p.mac && (x.mac === p.mac || frameMac(x) === p.mac)) || (!!p.ip && (x.reservation?.ip === p.ip || x.ip === p.ip)))
+      : undefined;
   const network = partyNetwork(p, share);
   return (
     <End
@@ -457,7 +460,7 @@ export function SharingTab({
                   )}
                   {!readOnly && (
                     <Button
-                      aria-label={`Stop sharing: ${s.name}`}
+                      aria-label={`Stop sharing: ${text}`}
                       onClick={() => void apply.start(removeShareOps(s, share, relay), PLAN)}
                       disabled={apply.busy}
                     >

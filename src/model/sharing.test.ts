@@ -5,7 +5,7 @@ import { FakeRouter, stageOn } from '../../test/fakeRouter';
 import type { Client } from './clients';
 import type { Subnet } from './network';
 import { pathBetween, dev as placeDev, type AccessContext } from './access';
-import { discoveryFor, discoveryOf, discoveryOps, planShare, removeShareOps, sharesOf, syncDiscoveryOps, type Party, type ShareContext } from './sharing';
+import { discoveryFor, discoveryOf, discoveryOps, partyLabel, planShare, removeShareOps, renameShareOps, shareSentenceOf, sharesOf, syncDiscoveryOps, type Party, type ShareContext } from './sharing';
 
 // DL-WRX36 "vlan" recording: lan (192.168.1.0/24, zone lan, forward ACCEPT,
 // lan -> wan) and iot (192.168.10.0/24, its own zone, input/forward REJECT,
@@ -212,5 +212,37 @@ describe('planShare', () => {
       ok: false,
       error: expect.stringMatching(/not connected/),
     });
+  });
+});
+
+describe('names in shares', () => {
+  const rule = (section: string, values: Record<string, unknown>) =>
+    ({ '.name': section, '.type': 'rule', '.anonymous': false, '.index': 99, target: 'ACCEPT', ...values }) as never;
+  const fw = () => ({
+    ...wrxFixtures('vlan').uci.firewall(),
+    netui_share_files_1: rule('netui_share_files_1', { name: 'laptop can open shared folders on kitchen-speaker', src: 'lan', src_mac: ['AA:00:00:00:00:01'], dest: 'iot', dest_ip: ['192.168.10.104'] }),
+    netui_share_cast_1: rule('netui_share_cast_1', { name: 'IoT can cast and stream to living-room-tv', src: 'iot', dest: 'lan', dest_ip: ['192.168.1.110'] }),
+  });
+
+  it('describes a share with the names devices have now', () => {
+    const renamed = { ...ctx(fw()), clients: clients.map((c) => (c === speaker ? { ...c, name: 'kitchen' } : c)) };
+    expect(shareSentenceOf('netui_share_files_1', renamed)).toBe('laptop can open shared folders on kitchen');
+    expect(shareSentenceOf('netui_mdns_iot', renamed)).toBeUndefined();
+  });
+
+  it('renames the shares that name a device, by its address or its MAC', () => {
+    expect(renameShareOps(speaker, 'kitchen', ctx(fw()))).toEqual([
+      { op: 'set', config: 'firewall', section: 'netui_share_files_1', values: { name: 'laptop can open shared folders on kitchen' } },
+    ]);
+    expect(renameShareOps(laptop, 'alex-laptop', ctx(fw()))).toEqual([
+      { op: 'set', config: 'firewall', section: 'netui_share_files_1', values: { name: 'alex-laptop can open shared folders on kitchen-speaker' } },
+    ]);
+    expect(renameShareOps(speaker, 'kitchen-speaker', ctx(fw()))).toEqual([]);
+    expect(renameShareOps(speaker, '', ctx(fw()))).toEqual([]);
+  });
+
+  it('finds a device behind a repeater by the MAC the router hears', () => {
+    const behind = client('aa:00:00:00:00:09', 'tablet', '192.168.1.60', 'lan', { linkMac: 'bb:00:00:00:00:09' });
+    expect(partyLabel({ kind: 'device', mac: 'bb:00:00:00:00:09' }, { ...ctx(), clients: [...clients, behind] })).toBe('tablet');
   });
 });

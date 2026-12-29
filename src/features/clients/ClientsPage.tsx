@@ -1,6 +1,5 @@
 import { lazy, Suspense } from 'preact/compat';
 import type { ComponentChildren } from 'preact';
-import type { UciOp } from '../../api/uci';
 import { useMemo, useState } from 'preact/hooks';
 import { Link, useLocation, useParams } from 'wouter-preact';
 import { reconnectClient, useInterfaces, useSystemBoard, useUci, wakeClient } from '../../api/queries';
@@ -65,6 +64,7 @@ import { ConnectionsTable } from './ConnectionsTable';
 
 const DeviceWan = lazy(() => import('./DeviceWan').then((m) => ({ default: m.DeviceWan })));
 const FollowAddress = lazy(() => import('./FollowAddress').then((m) => ({ default: m.FollowAddress })));
+import type { Follow } from './FollowAddress';
 const RepeaterNote = lazy(() => import('./RepeaterNote').then((m) => ({ default: m.RepeaterNote })));
 const AccessTab = lazy(() => import('./AccessTab').then((m) => ({ default: m.AccessTab })));
 
@@ -395,16 +395,17 @@ function Overview({ c, waiting }: { c: Client; waiting?: boolean }) {
   );
 }
 
-function Settings({ c, subnets, dhcp, fw }: { c: Client; subnets: Subnet[]; dhcp: UciConfig; fw?: UciConfig }) {
+function Settings({ c, clients, subnets, dhcp, fw }: { c: Client; clients: Client[]; subnets: Subnet[]; dhcp: UciConfig; fw?: UciConfig }) {
   const apply = useApply();
   const source = useMemo(() => clientSettings(c), [c]);
   const { draft, dirty, stale, reset, update } = useDraft(source);
-  // Rules that name the old fixed address, moved with it (FollowAddress).
-  const [follow, setFollow] = useState<UciOp[] | null>(null);
+  // Rules that name the old fixed address, moved with it, and shares renamed (FollowAddress).
+  const [follow, setFollow] = useState<Follow | null>(null);
   if (!draft) return null;
   const error = validateClientSettings(draft, c, subnets, dhcp);
   const old = c.reservation?.ip;
   const moving = !!old && !!fw && draft.fixedIp && draft.ip !== old;
+  const renaming = !!fw && !!draft.alias && draft.alias !== (c.reservation?.name ?? '');
   const name = displayName(c);
   const block = c.block;
   const unblock = block && fw ? unblockOps(frameMac(c), block, fw) : null;
@@ -444,9 +445,9 @@ function Settings({ c, subnets, dhcp, fw }: { c: Client; subnets: Subnet[]; dhcp
             )}
           </Field>
         )}
-        {old && fw && (
+        {fw && (
           <Suspense fallback={null}>
-            <FollowAddress c={c} draft={draft} fw={fw} onFollow={setFollow} />
+            <FollowAddress c={c} draft={draft} fw={fw} dhcp={dhcp} clients={clients} subnets={subnets} onFollow={setFollow} />
           </Suspense>
         )}
         {stale && (
@@ -467,14 +468,17 @@ function Settings({ c, subnets, dhcp, fw }: { c: Client; subnets: Subnet[]; dhcp
           </Button>
           <Button
             variant="primary"
-            disabled={!dirty || !!error || apply.busy || (moving && !follow)}
+            disabled={!dirty || !!error || apply.busy || ((moving || renaming) && !follow)}
             onClick={() => {
-              const moves = moving ? follow ?? [] : [];
-              void apply.start([...clientSettingsOps(draft, c, dhcp), ...moves], {
+              const moves = moving ? follow?.moves ?? [] : [];
+              const renames = follow?.renames ?? [];
+              const summary = [
+                ...(moves.length ? [`${moves.length} rule${moves.length === 1 ? '' : 's'} naming ${old} move${moves.length === 1 ? 's' : ''} to ${draft.ip} with the device.`] : []),
+                ...(renames.length ? [`${renames.length} share${renames.length === 1 ? '' : 's'} take${renames.length === 1 ? 's' : ''} the new name ${draft.alias}.`] : []),
+              ];
+              void apply.start([...clientSettingsOps(draft, c, dhcp), ...moves, ...renames], {
                 returnTo: path(c),
-                ...(moves.length
-                  ? { summary: [`${moves.length} rule${moves.length === 1 ? '' : 's'} naming ${old} move${moves.length === 1 ? 's' : ''} to ${draft.ip} with the device.`] }
-                  : {}),
+                ...(summary.length ? { summary } : {}),
               });
             }}
           >
@@ -591,7 +595,7 @@ function ClientDrawer({
           <Spinner class="m-5" />
         )
       ) : dhcp ? (
-        <Settings key={c.mac} c={c} subnets={subnets} dhcp={dhcp} fw={fw} />
+        <Settings key={c.mac} c={c} clients={clients} subnets={subnets} dhcp={dhcp} fw={fw} />
       ) : (
         <Spinner class="m-5" />
       )}

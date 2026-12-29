@@ -20,6 +20,7 @@ import { useDraft } from '../../lib/useDraft';
 import { Drawer, Modal } from '../../components/overlay';
 import { IconChevronRight, IconExternal, IconLock, IconPlus, IconShield, IconTrash } from '../../components/icons';
 import { AddressHoldMark } from './AddressHold';
+import { shareSentenceOf } from '../../model/sharing';
 import { Banner, Button, Card, Dot, Empty, Field, FormSection, Pill, Segmented, ToggleRow, cx } from '../../components/ui';
 import { zoneLabel } from './PolicyTab';
 import { LUCI_RULES, PLAN, protoLabel } from './shared';
@@ -362,9 +363,21 @@ function TrafficRuleForm({ rule, ctx, onClose }: { rule?: TrafficRule; ctx: Ctx;
   );
 }
 
+/** The devices behind single addresses or MACs in a rule, for a muted line under it: "tv, printer". */
+function holders(values: unknown, clients: Client[]): string {
+  return list(values as never)
+    .map((v) => v.replace(/\/32$/, '').toLowerCase())
+    .map((v) => clients.find((c) => c.reservation?.ip === v || frameMac(c) === v || c.mac === v) ?? clients.find((c) => c.ip === v))
+    .filter((c): c is Client => !!c)
+    .map(displayName)
+    .join(', ');
+}
+
 export function TrafficRulesTab(ctx: Ctx) {
   const { fw, subnets, clients, network, dhcp } = ctx;
   const rules = useMemo(() => normalizeTrafficRules({ fw, subnets, network, clients, dhcp }), [fw, subnets, network, clients, dhcp]);
+  // A share is described with today's names; its stored name is from when it was made.
+  const share = useMemo(() => ({ fw, dhcp, subnets, clients }), [fw, dhcp, subnets, clients]);
   const [sel, setSel] = useState<string | null>(null);
   const current = rules.find((r) => r.section === sel && r.draft);
 
@@ -405,13 +418,24 @@ export function TrafficRulesTab(ctx: Ctx) {
                       aria-selected={sel === r.section}
                       onClick={r.draft ? () => setSel(r.section) : undefined}
                     >
-                      <td class="font-medium">{r.name}</td>
+                      <td class="font-medium">{shareSentenceOf(r.section, share) ?? r.name}</td>
                       <td>
                         <Pill tone={allow ? 'ok' : 'bad'}>{allow ? 'Allow' : 'Block'}</Pill>
                       </td>
-                      <td class="max-w-56 truncate">{l.src}</td>
+                      <td class="max-w-56">
+                        <span class="block truncate">{l.src}</span>
+                        {!r.draft && holders([...list(r.raw.src_ip), ...list(r.raw.src_mac)], clients) && (
+                          <span class="block truncate text-xs text-muted">{holders([...list(r.raw.src_ip), ...list(r.raw.src_mac)], clients)}</span>
+                        )}
+                        {r.draft?.source === 'ip' && holders(r.raw.src_ip, clients) && (
+                          <span class="block truncate text-xs text-muted">{holders(r.raw.src_ip, clients)}</span>
+                        )}
+                      </td>
                       <td class="max-w-64">
                         <span class="block truncate">{l.dest}</span>
+                        {(r.draft?.dest === 'ip' || !r.draft) && holders(r.raw.dest_ip, clients) && (
+                          <span class="block truncate text-xs text-muted">{holders(r.raw.dest_ip, clients)}</span>
+                        )}
                         {/* An address DHCP could hand to another device. */}
                         {(r.draft?.dest === 'ip' || !r.draft) &&
                           list(r.raw.dest_ip).slice(0, 1).map((ip) => (

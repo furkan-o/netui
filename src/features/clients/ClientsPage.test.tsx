@@ -101,6 +101,23 @@ describe('Client Devices', () => {
     expect(router.configs.firewall!.netui_share_print_1).toMatchObject({ dest_ip: ['10.231.1.70'] });
   });
 
+  it('gives the shares that name a device its new name', async () => {
+    router.configs.firewall!.netui_share_print_1 = {
+      '.name': 'netui_share_print_1', '.type': 'rule', '.anonymous': false, '.index': 99,
+      name: 'laptop can print and scan on LAN', src: 'lan', src_mac: ['02:4E:55:00:01:10'], dest: 'lan', proto: 'tcp', target: 'ACCEPT',
+    } as never;
+    const drawer = await openClient('laptop');
+    fireEvent.click(within(drawer).getByRole('tab', { name: 'Settings' }));
+    fireEvent.input(await within(drawer).findByLabelText('Alias'), { target: { value: 'alex-laptop' } });
+    expect((await within(drawer).findByText('Renamed to alex-laptop')).parentElement!.textContent).toContain('Share: alex-laptop can print and scan on LAN');
+    await vi.waitFor(() => expect((within(drawer).getByRole('button', { name: 'Apply Changes' }) as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(within(drawer).getByRole('button', { name: 'Apply Changes' }));
+    expect((await review()).textContent).toContain('1 share takes the new name alex-laptop.');
+    await applyReviewed();
+    expect(router.configs.firewall!.netui_share_print_1).toMatchObject({ name: 'alex-laptop can print and scan on LAN' });
+    expect(router.configs.dhcp!.cfg05fe63).toMatchObject({ name: 'alex-laptop' });
+  });
+
   it('says which rules stay behind when a fixed address is let go', async () => {
     router.configs.firewall!.pf_nas = { '.name': 'pf_nas', '.type': 'redirect', '.anonymous': true, '.index': 98, name: 'Web', src: 'wan', src_dport: '8080', dest: 'lan', dest_ip: '10.231.1.50', target: 'DNAT' } as never;
     const drawer = await openClient('laptop');
