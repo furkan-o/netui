@@ -5,6 +5,7 @@ import { fixtures } from '../../../test/fixtures';
 import { resetRouter, router } from '../../../test/fakeRouter';
 import { renderApp } from '../../../test/renderApp';
 import { applyReviewed } from '../../../test/applyFlow';
+import { recorded, seedDevices } from '../../../test/fakeReads/devices';
 
 vi.mock('../../api/ubus', async (orig) => (await import('../../../test/fakeRouter')).fakeUbusModule(await orig()));
 
@@ -62,5 +63,22 @@ describe('New devices', () => {
     newPhone();
     renderApp(`#/settings/security/access/device:${PHONE}`);
     await waitFor(() => expect(document.body.textContent).toMatch(/waits for approval \(Firewall & Security > New Devices\)/));
+  });
+
+  it('never shows an adopted access point as waiting: the firewall lets it through', async () => {
+    const ap = recorded.device;
+    router.configs.firewall!.netui_approval = { '.name': 'netui_approval', '.type': 'netui_approval', '.anonymous': false, '.index': 300, network: ['lan'], mac: ['02:4E:55:00:01:10'] } as never;
+    router.overrides.push((c) => {
+      if (c.object !== 'luci-rpc' || c.method !== 'getDHCPLeases') return undefined;
+      const l: DhcpLeases = fixtures.leases();
+      l.dhcp_leases.push({ hostname: 'hall-ap', ipaddr: '10.231.1.78', macaddr: ap.mac.toUpperCase(), expires: 4000 } as never);
+      l.dhcp_leases.push({ hostname: 'new-phone', ipaddr: '10.231.1.77', macaddr: PHONE.toUpperCase(), expires: 4000 } as never);
+      return l;
+    });
+    seedDevices(router, { managed: [ap] });
+    renderApp('#/settings/security/approval');
+    const list = (await screen.findByRole('heading', { name: 'Waiting' })).closest('section')!;
+    await within(list).findByText('new-phone');
+    await waitFor(() => expect(within(list).queryByText('hall-ap')).toBeNull());
   });
 });

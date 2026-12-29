@@ -10,6 +10,10 @@
 //   - a 5 GHz radio restarting on a channel that needs a radar check (DFS):
 //     off the air for 60-70 s (measured on the DL-WRX36), longer than the window.
 //
+// A device that loses its approval (model/approval.ts) loses the router the
+// moment the firewall has reloaded: later than the usual wait before
+// confirming, so those changes wait longer (settleS) and warn.
+//
 // Those get a longer window and tell the user what to do. Changes that take the
 // device's connection away for good (its WiFi switched off) are only warned
 // about: the router undoing them is the safety net working.
@@ -21,8 +25,9 @@
 
 import type { UciChange, UciConfig, UciSection } from '../api/types';
 import { APPLY_TIMEOUT_S, bool, list, sectionsOfType, str, type UciOp } from '../api/uci';
-import { RADAR_TIMEOUT_S, RECONNECT_TIMEOUT_S } from '../api/apply';
+import { APPROVAL_SETTLE_S, RADAR_TIMEOUT_S, RECONNECT_TIMEOUT_S } from '../api/apply';
 import { inSubnet, isHostName, networkAddress } from '../lib/ip';
+import { normalizeApproval } from './approval';
 import { networkLabel, readAddress } from './network';
 import { needsRadarCheck } from './radio';
 import { BAND_LABEL, radioBand, securityOf } from './wifi';
@@ -38,12 +43,14 @@ export interface Impact {
   timeoutS?: number;
   /** This page's address (the router's on that network) after the change, when it moves. */
   newAddress?: string;
+  /** How long to wait before confirming, when the change takes effect later than usual. */
+  settleS?: number;
 }
 
 /** The current config with `ops` applied, as rpcd stages them. New sections get placeholder names. */
 export function withOps(config: UciConfig, pkg: string, ops: UciOp[]): UciConfig {
   const out: UciConfig = Object.fromEntries(Object.entries(config).map(([k, s]) => [k, { ...s }]));
-  let index = Object.keys(out).length;
+  let index = Math.max(-1, ...Object.values(out).map((s) => s['.index'])) + 1;
   ops.forEach((o, i) => {
     if (o.config !== pkg) return;
     if (o.op === 'add') {
@@ -67,7 +74,7 @@ export function withOps(config: UciConfig, pkg: string, ops: UciOp[]): UciConfig
  */
 export function withChanges(config: UciConfig, changes: UciChange[]): UciConfig {
   const out: UciConfig = Object.fromEntries(Object.entries(config).map(([k, s]) => [k, { ...s }]));
-  let index = Object.keys(out).length;
+  let index = Math.max(-1, ...Object.values(out).map((s) => s['.index'])) + 1;
   const create = (name: string, type: string) => {
     out[name] = { '.anonymous': false, '.index': index++, '.name': name, '.type': type };
   };
@@ -215,7 +222,25 @@ function radarHints(before: UciConfig, after: UciConfig): string[] {
 
 // ---------------------------------------------------------------------------
 
-type Pair = { network?: UciConfig; wireless?: UciConfig };
+type Pair = { network?: UciConfig; wireless?: UciConfig; firewall?: UciConfig };
+
+/** Approvals: a network where devices start to wait, or a device that loses its approval. */
+function approvalImpact(before: UciConfig, after: UciConfig): Pick<Impact, 'cutoff' | 'settleS'> {
+  const a = normalizeApproval(before);
+  const b = normalizeApproval(after);
+  if (!b.networks.length) return { cutoff: [] };
+  const lost = [...a.macs].filter((m) => !b.macs.has(m));
+  const tighter = lost.length > 0 || b.networks.some((n) => !a.networks.includes(n));
+  if (!tighter) return { cutoff: [] };
+  return {
+    settleS: APPROVAL_SETTLE_S,
+    cutoff: lost.length
+      ? [
+          `${lost.map((m) => m.toUpperCase()).join(', ')} loses its approval: no internet, and it can no longer open netui. If that is this device, the router undoes the change when the safety timer runs out: do it from another device.`,
+        ]
+      : [],
+  };
+}
 
 /** Where the address this page was opened at goes, if a change moves it. */
 function movedFrom(before: UciConfig, after: UciConfig, host: string): string | undefined {
@@ -246,13 +271,18 @@ function impactBetween(before: Pair, after: Pair, host: string, timeoutS: number
     if (wifi.reconnect.length) need = Math.max(need, RECONNECT_TIMEOUT_S);
     if (radar.length) need = RADAR_TIMEOUT_S;
   }
+  if (before.firewall && after.firewall) {
+    const approval = approvalImpact(before.firewall, after.firewall);
+    impact.cutoff.push(...approval.cutoff);
+    if (approval.settleS) impact.settleS = approval.settleS;
+  }
   if (need > timeoutS) impact.timeoutS = need;
   return impact;
 }
 
 /**
  * What `ops` do to this device's connection. `configs` holds the current
- * network and wireless packages (whichever the ops touch); `host` is
+ * network, wireless and firewall packages (whichever the ops touch); `host` is
  * location.hostname. `timeoutS` is the window the change would otherwise get.
  */
 export function applyImpact(ops: UciOp[], configs: Pair, host: string, timeoutS = APPLY_TIMEOUT_S): Impact {
@@ -260,10 +290,12 @@ export function applyImpact(ops: UciOp[], configs: Pair, host: string, timeoutS 
   const before: Pair = {
     ...(configs.network && touches('network') ? { network: configs.network } : {}),
     ...(configs.wireless && touches('wireless') ? { wireless: configs.wireless } : {}),
+    ...(configs.firewall && touches('firewall') ? { firewall: configs.firewall } : {}),
   };
   const after: Pair = {
     ...(before.network ? { network: withOps(before.network, 'network', ops) } : {}),
     ...(before.wireless ? { wireless: withOps(before.wireless, 'wireless', ops) } : {}),
+    ...(before.firewall ? { firewall: withOps(before.firewall, 'firewall', ops) } : {}),
   };
   return impactBetween(before, after, host, timeoutS);
 }
@@ -278,5 +310,6 @@ export function changesImpact(
   const after: Pair = {};
   if (committed.network && changes.network?.length) after.network = withChanges(committed.network, changes.network);
   if (committed.wireless && changes.wireless?.length) after.wireless = withChanges(committed.wireless, changes.wireless);
+  if (committed.firewall && changes.firewall?.length) after.firewall = withChanges(committed.firewall, changes.firewall);
   return impactBetween(committed, after, host, timeoutS);
 }

@@ -78,6 +78,8 @@ export interface Opening {
 export interface Why {
   text: string;
   section?: string;
+  /** Not part of the answer (replies to the router's own requests, say): mentioned, never the reason. */
+  aside?: boolean;
   /** Where it is edited: a Firewall & Security tab. */
   tab?: 'rules' | 'forwards' | 'policies' | 'sharing';
 }
@@ -979,7 +981,7 @@ function walk(m: Model, src: End, srcZone: Zone | undefined, dest: End, destZone
       // From the internet to the router: the replies to the router's own DHCP
       // requests are not something anyone "reaches".
       if (fromInternet && toRouter && /^(68|546|547)$/.test(h.opening.ports) && h.opening.proto === 'udp') {
-        why.push(ruleWhy(r, `lets in the replies to the router's own address requests (UDP ${h.opening.ports}); not counted as open.`));
+        why.push({ ...ruleWhy(r, `lets in the replies to the router's own address requests (UDP ${h.opening.ports}); not counted as open.`), aside: true });
         continue;
       }
       hits.push(h);
@@ -1870,7 +1872,7 @@ function dedupe(ops: UciOp[]): UciOp[] {
 function noFixText(p: Path, from: string, to: string): string {
   if (p.decided === 'rule') {
     const r = p.why.find((w) => w.tab === 'rules' || w.tab === 'sharing');
-    return r ? `${r.text} Change it under Traffic Rules.` : 'A traffic rule decides this.';
+    return r ? `${r.text} Change it under ${r.tab === 'sharing' ? 'Sharing' : 'Traffic Rules'}.` : 'A traffic rule decides this.';
   }
   if (p.cell?.via === 'zone-forward') return `${from} and ${to} share a firewall zone. Give ${from} a zone of its own to keep them apart.`;
   if (p.cell?.locked) return p.cell.locked;

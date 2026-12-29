@@ -19,6 +19,7 @@ import { inSubnet, parseCidr } from '../lib/ip';
 import { clientSettings, clientSettingsOps, displayName, frameMac, type Client } from './clients';
 import { networkLabel, type Subnet } from './network';
 import { zoneList, zoneOfNetwork, type Zone } from './policy';
+import { SHARE_SECTION } from './shareOrder';
 import { includeOps } from './speedLimit';
 
 export type ShareVerb = 'cast' | 'print' | 'files' | 'all';
@@ -104,7 +105,7 @@ export interface ShareContext {
   clients: Client[];
 }
 
-export const SHARE_SECTION = /^netui_share_(cast|print|files|all)_\d+$/;
+export { SHARE_SECTION };
 
 /** The verb of a share's rule section, if it is one. */
 export const shareVerbOf = (section: string) => SHARE_SECTION.exec(section)?.[1] as ShareVerb | undefined;

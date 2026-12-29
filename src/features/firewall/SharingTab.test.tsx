@@ -246,4 +246,33 @@ describe('Sharing', () => {
     const hosts = Object.values(router.configs.dhcp!).filter((x) => x['.type'] === 'host');
     expect(hosts).toContainEqual(expect.objectContaining({ mac: [SPEAKER.toUpperCase()], ip: '192.168.10.104' }));
   });
+
+  it('says that casting opens every port, and printing only what it needs', async () => {
+    await openSharing();
+    const check = screen.getByRole('heading', { name: 'Can this reach that?' }).closest('section')!;
+    await waitFor(() => expect(within(check).getAllByRole('option', { name: 'kitchen-speaker' }).length).toBeGreaterThan(0));
+    pick(check, 'From', `dev:${LAPTOP}`);
+    pick(check, 'To', `dev:${SPEAKER}`);
+    fireEvent.click(within(check).getByRole('button', { name: 'Let laptop cast and stream' }));
+    expect(check.textContent).toContain('Partly: Every other connection too');
+    expect(check.textContent).not.toContain('Anything else');
+    fireEvent.click(within(check).getByRole('button', { name: 'Cancel' }));
+    fireEvent.click(within(check).getByRole('button', { name: 'Let laptop print and scan' }));
+    expect(check.textContent).toContain('No: Anything else');
+  });
+
+  it('offers no share a block would win over, and marks one that is overridden', async () => {
+    const add = (name: string, i: number, x: Record<string, unknown>) => (router.configs.firewall![name] = { '.name': name, '.type': 'rule', '.anonymous': false, '.index': i, ...x } as never);
+    add('r_block', 200, { name: 'netui: rule No IoT', src: 'lan', dest: 'iot', proto: 'all', target: 'REJECT' });
+    add('netui_share_print_1', 201, { name: 'LAN can print and scan on IoT', src: 'lan', dest: 'iot', proto: 'tcp', dest_port: ['631'], target: 'ACCEPT' });
+    await openSharing();
+    const row = (await screen.findByText('LAN can print and scan on IoT')).closest('li')!;
+    expect(row.textContent).toContain('Blocked by a rule');
+    const check = screen.getByRole('heading', { name: 'Can this reach that?' }).closest('section')!;
+    pick(check, 'From', 'net:lan');
+    pick(check, 'To', 'net:iot');
+    expect(check.textContent).toMatch(/a block wins over it.*No IoT/);
+    expect(within(check).queryByRole('button', { name: /^Let / })).toBeNull();
+    expect(within(check).getByRole('link', { name: 'Traffic Rules' })).toBeTruthy();
+  });
 });

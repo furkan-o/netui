@@ -20,7 +20,7 @@ function applied(ops: UciOp[]) {
 
 describe('UPnP permissions', () => {
   it('reads the stock rules as everyone', () => {
-    expect(upnpPermissions(cfg())).toEqual({ mode: 'everyone', devices: [] });
+    expect(upnpPermissions(cfg())).toEqual({ mode: 'everyone', everyone: true, devices: [] });
   });
 
   it('lets only chosen devices open ports, with the deny-all last', () => {
@@ -30,12 +30,12 @@ describe('UPnP permissions', () => {
       ['allow', '192.168.1.20/32'],
       ['deny', '0.0.0.0/0'],
     ]);
-    expect(upnpPermissions(c)).toEqual({ mode: 'chosen', devices: [{ section: 'netui_upnp_1', ip: '192.168.1.20', name: 'game-console' }] });
+    expect(upnpPermissions(c)).toEqual({ mode: 'chosen', everyone: false, devices: [{ section: 'netui_upnp_1', ip: '192.168.1.20', name: 'game-console' }] });
   });
 
   it('reads "chosen" with nobody chosen as that, not as everyone', () => {
     const c = applied(upnpPermissionOps(cfg(), 'chosen', []));
-    expect(upnpPermissions(c)).toEqual({ mode: 'chosen', devices: [] });
+    expect(upnpPermissions(c)).toEqual({ mode: 'chosen', everyone: false, devices: [] });
   });
 
   it('goes back to everyone', () => {
@@ -48,5 +48,17 @@ describe('UPnP permissions', () => {
     const c = cfg();
     (c.cfg02ed70 as Record<string, unknown>).int_addr = '192.168.1.0/28';
     expect(upnpPermissions(c).mode).toBe('custom');
+  });
+
+  it('tells whether anyone may open ports from the rules, whoever wrote them', () => {
+    const rule = (name: string, i: number, action: string, int_addr: string, ext_ports = '1024-65535') => ({ '.name': name, '.type': 'perm_rule', '.anonymous': false, '.index': i, action, int_addr, ext_ports }) as never;
+    const deny = rule('d', 9, 'deny', '0.0.0.0/0', '0-65535');
+    // Written in LuCI for one device: limited, and not netui's to describe as "chosen".
+    expect(upnpPermissions({ a: rule('a', 1, 'allow', '192.168.1.50/32'), d: deny })).toMatchObject({ mode: 'custom', everyone: false });
+    // netui's choice, with "allow all" added next to it in LuCI: open to everyone again.
+    const both = { netui_upnp_1: rule('netui_upnp_1', 1, 'allow', '192.168.1.50/32'), b: rule('b', 2, 'allow', '0.0.0.0/0'), d: deny };
+    expect(upnpPermissions(both)).toMatchObject({ mode: 'custom', everyone: true });
+    // Without the final deny miniupnpd allows what no rule names.
+    expect(upnpPermissions({ netui_upnp_1: rule('netui_upnp_1', 1, 'allow', '192.168.1.50/32') })).toMatchObject({ everyone: true });
   });
 });

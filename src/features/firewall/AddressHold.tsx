@@ -3,6 +3,7 @@ import { getSession } from '../../api/ubus';
 import { useApply } from '../../api/useApply';
 import { addressHold, holdName, keepAddressOps } from '../../model/addressUse';
 import type { Client } from '../../model/clients';
+import { useLeases, useManagedDevices } from '../../api/queries';
 import type { Subnet } from '../../model/network';
 import { Can } from '../../components/Reach';
 import { PLAN } from './shared';
@@ -29,9 +30,13 @@ export function AddressHoldMark({
   returnTo?: string;
 }) {
   const apply = useApply();
+  const { isPending } = useLeases();
+  const aps = useManagedDevices(false).data;
   const hold = addressHold(ip, { clients, dhcp, subnets });
   if (!hold || hold.state === 'fixed') return null;
   const addr = ip.replace(/\/32$/, '');
+  // Still reading who is there; or an access point, which is no client but is there all the same.
+  if (hold.state === 'none' && (isPending || !clients.length || aps?.some((d) => d.ip === addr))) return null;
   if (hold.state === 'none') {
     return (
       <Can ok={false} title={`No device has ${addr} now, and none is promised it.`}>

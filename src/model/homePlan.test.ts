@@ -273,4 +273,35 @@ describe('the plan', () => {
       expect(gaps.map((g) => `${network}: ${g.title}`)).toEqual([]);
     }
   });
+
+  it('moves a lone wired device with its port when every group is already there', () => {
+    const v = wrxFixtures('vlan');
+    const network = v.uci.network();
+    const firewall = v.uci.firewall();
+    const sw = normalizeSwitch(network, firewall, v.deviceStatus(), v.board());
+    const wiredTv = { ...tv, wireless: undefined, wired: { port: 'lan3', mesh: false, age: 1, alone: true } } as Client;
+    const base = { network, firewall, dhcp: v.uci.dhcp(), wireless: v.uci.wireless(), sw, subnets: localSubnets(network, firewall, v.ifaceDump()), create: [] as never[], existing: { smart: 'iot' }, clients: [wiredTv], assign: { [wiredTv.mac]: 'smart' as const }, approval: false, counting: false, relay: false };
+    const p = planHome(input(base));
+    if (!p.ok) throw new Error(p.error);
+    expect(p.moves[0]).toMatchObject({ ports: [{ port: 'lan3' }] });
+    const after = stageOn(new FakeRouter({ network: v.uci.network(), firewall: v.uci.firewall(), wireless: v.uci.wireless(), dhcp: v.uci.dhcp() }), p.ops);
+    const now = normalizeSwitch(after.network!, after.firewall!, v.deviceStatus(), v.board());
+    expect(now.ports.find((x) => x.name === 'lan3')!.profile.native).toBe(vlanOf(now, 'iot')!.vid);
+    expect(now.ports.find((x) => x.name === 'lan2')!.profile.native).toBe(vlanOf(now, 'lan')!.vid);
+    // A switch with no room left matters only for new networks.
+    expect(planHome(input({ ...base, sw: { ...sw, chip: { edit: { full: true, ops: () => [] } } } as never })).ok).toBe(true);
+  });
+
+  it('says what a move breaks, and keeps the link so it can be fixed in one step', () => {
+    const firewall = f.uci.firewall();
+    firewall.pf = { '.name': 'pf', '.type': 'redirect', '.anonymous': true, '.index': 80, name: 'Media', src: 'wan', src_dport: '32400', dest: 'lan', dest_ip: '192.168.1.50', target: 'DNAT' } as never;
+    const p = planHome(input({ firewall, clients: [tv] }));
+    if (!p.ok) throw new Error(p.error);
+    expect(p.moves[0]!.breaks).toEqual([{ client: tv, uses: ['Port forward: Media'] }]);
+    // Not reserved before: the address it has is, so its settings still know the forward is its own.
+    expect(p.ops).toContainEqual(expect.objectContaining({ op: 'add', config: 'dhcp', type: 'host', values: expect.objectContaining({ ip: '192.168.1.50' }) }));
+    const none = planHome(input({ clients: [tv] }));
+    if (!none.ok) throw new Error(none.error);
+    expect(none.moves[0]!.breaks).toEqual([]);
+  });
 });

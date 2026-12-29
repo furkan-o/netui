@@ -19,7 +19,9 @@ import {
 import { useDraft } from '../../lib/useDraft';
 import { Drawer, Modal } from '../../components/overlay';
 import { IconChevronRight, IconExternal, IconLock, IconPlus, IconShield, IconTrash } from '../../components/icons';
+import { Can } from '../../components/Reach';
 import { AddressHoldMark } from './AddressHold';
+import { movesShares } from '../../model/shareOrder';
 import { shareSentenceOf } from '../../model/sharing';
 import { Banner, Button, Card, Dot, Empty, Field, FormSection, Pill, Segmented, ToggleRow, cx } from '../../components/ui';
 import { zoneLabel } from './PolicyTab';
@@ -152,7 +154,7 @@ function TrafficRuleForm({ rule, ctx, onClose }: { rule?: TrafficRule; ctx: Ctx;
   const [confirmDelete, setConfirmDelete] = useState(false);
   if (!d) return null;
 
-  const errors = validateTrafficRule(d, ctx);
+  const errors = validateTrafficRule(d, ctx, rule?.draft);
   const valid = Object.keys(errors).length === 0;
   const show = (k: keyof D) => (touched || rule ? errors[k] : undefined);
   const nets: Opts = ctx.subnets.map((s) => [s.network, networkLabel(s.network)]);
@@ -164,7 +166,12 @@ function TrafficRuleForm({ rule, ctx, onClose }: { rule?: TrafficRule; ctx: Ctx;
     setTouched(true);
     if (!valid) return;
     // Closing on confirm (not before): a new rule's form would add a duplicate if left open.
-    void apply.start(trafficRuleOps(d, rule?.section, ctx), { ...PLAN, onConfirmed: onClose });
+    const ops = trafficRuleOps(d, rule?.section, ctx);
+    void apply.start(ops, {
+      ...PLAN,
+      onConfirmed: onClose,
+      ...(movesShares(ops) ? { summary: ['Blocks win over shares: a share this rule covers stops working while the rule is on.'] } : {}),
+    });
   };
   const err = (k: keyof D) =>
     show(k) && (
@@ -276,6 +283,13 @@ function TrafficRuleForm({ rule, ctx, onClose }: { rule?: TrafficRule; ctx: Ctx;
                 onChange={(destMacs) => update({ destMacs })}
               />
               {err('destMacs')}
+              {d.action === 'block' && (
+                <p class="pb-2">
+                  <Can ok="partly" title="A rule can name a device only by its IPv4 address. To block IPv6 too, choose its network as the destination.">
+                    Blocks IPv4 only
+                  </Can>
+                </p>
+              )}
             </>
           )}
           {d.dest === 'network' && (
@@ -363,6 +377,9 @@ function TrafficRuleForm({ rule, ctx, onClose }: { rule?: TrafficRule; ctx: Ctx;
   );
 }
 
+/** What refuses traffic; anything else (MARK, NOTRACK) only tags it for another part of the router. */
+const BLOCKS = new Set(['REJECT', 'DROP']);
+
 /** The devices behind single addresses or MACs in a rule, for a muted line under it: "tv, printer". */
 function holders(values: unknown, clients: Client[]): string {
   return list(values as never)
@@ -420,7 +437,7 @@ export function TrafficRulesTab(ctx: Ctx) {
                     >
                       <td class="font-medium">{shareSentenceOf(r.section, share) ?? r.name}</td>
                       <td>
-                        <Pill tone={allow ? 'ok' : 'bad'}>{allow ? 'Allow' : 'Block'}</Pill>
+                        <Pill tone={allow ? 'ok' : BLOCKS.has(r.target) ? 'bad' : 'neutral'}>{allow ? 'Allow' : BLOCKS.has(r.target) ? 'Block' : 'Mark'}</Pill>
                       </td>
                       <td class="max-w-56">
                         <span class="block truncate">{l.src}</span>

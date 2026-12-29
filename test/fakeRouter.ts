@@ -175,7 +175,8 @@ export class FakeRouter {
         const type = args.type as string;
         const s: UciSection = {
           '.anonymous': !args.name,
-          '.index': Object.keys(w).length,
+          // Last in the config, as on the router (a count would clash after a delete).
+          '.index': Math.max(-1, ...Object.values(w).map((x) => x['.index'])) + 1,
           '.name': name,
           '.type': type,
           ...(args.values as Record<string, UciValue>),

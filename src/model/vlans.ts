@@ -101,7 +101,8 @@ export function createNetworksOps(
 ): UciOp[] {
   const { sw, network, firewall } = ctx;
   // Nothing at all rather than a network without its VLAN (validateNewNetwork says why).
-  if (!drafts.length || !canAddVlan(sw)) return [];
+  const moved = Object.entries(ctx.natives ?? {});
+  if (drafts.length ? !canAddVlan(sw) : !moved.length) return [];
   const plan = currentPlan(sw);
   for (const d of drafts) {
     const vid = Number(d.vid);
@@ -113,7 +114,7 @@ export function createNetworksOps(
     }
   }
   // Ports that move to one of the new networks (a device alone on it).
-  for (const [port, vid] of Object.entries(ctx.natives ?? {})) {
+  for (const [port, vid] of moved) {
     const pr = plan.profiles[port];
     if (!pr) continue;
     pr.native = vid;
@@ -149,7 +150,7 @@ export function createNetworksOps(
   }
   if (trusted.length && lan) ops.push(...diffSection('firewall', lan['.name'], lan, { network: [...list(lan.network), ...trusted] }));
   // Access points on the mesh get the new networks through it.
-  ops.push(...meshOps(sw, ctx.wireless, (gw) => drafts.reduce((g, d) => withVlan(g, Number(d.vid), [d.name]), gw)));
+  if (drafts.length) ops.push(...meshOps(sw, ctx.wireless, (gw) => drafts.reduce((g, d) => withVlan(g, Number(d.vid), [d.name]), gw)));
   return ops;
 }
 
@@ -226,6 +227,17 @@ export function deleteNetworkOps(
     } else {
       ops.push(...diffSection('firewall', z['.name'], z, { network: rest }));
     }
+  }
+  // Lists of networks in netui's own sections: a network made later under the
+  // same name must not find approval on, say, with nobody having turned it on.
+  for (const name of ['netui_approval', 'netui_discovery']) {
+    const s = firewall[name];
+    const nets = list(s?.network);
+    if (!s || !nets.includes(id)) continue;
+    const rest = nets.filter((n) => n !== id);
+    // (The relay needs two networks to pass names between.)
+    if (rest.length < (name === 'netui_discovery' ? 2 : 1)) ops.push({ op: 'delete', config: 'firewall', section: name });
+    else ops.push(...diffSection('firewall', name, s, { network: rest }));
   }
   return ops;
 }

@@ -1,4 +1,4 @@
-import type { UciConfig } from '../api/types';
+import type { UciConfig, UciSection } from '../api/types';
 import { sectionsOfType, str, type UciOp } from '../api/uci';
 
 // ---------------------------------------------------------------------------
@@ -12,6 +12,8 @@ export type UpnpMode = 'everyone' | 'chosen' | 'custom';
 
 export interface UpnpPermissions {
   mode: UpnpMode;
+  /** Any device may open ports: no rule keeps a device that is not named from it. */
+  everyone: boolean;
   /** For `chosen`: the devices, by the address in their rule. */
   devices: { section: string; ip: string; name: string }[];
 }
@@ -19,18 +21,33 @@ export interface UpnpPermissions {
 const NETUI_RULE = /^netui_upnp_\d+$/;
 const ANY = '0.0.0.0/0';
 
+const single = (r: UciSection) => /^\d+\.\d+\.\d+\.\d+(\/32)?$/.test(str(r.int_addr) ?? '');
+const denies = (r: UciSection) => str(r.action) === 'deny';
+
+/** miniupnpd takes the first rule that fits, and allows what none does. */
+function openToEveryone(rules: UciSection[]): boolean {
+  for (const r of rules) {
+    if (denies(r)) {
+      if ((str(r.int_addr) ?? ANY) === ANY && (str(r.ext_ports) ?? '0-65535') === '0-65535') return false;
+    } else if (!single(r)) return true;
+  }
+  return true;
+}
+
 export function upnpPermissions(cfg: UciConfig): UpnpPermissions {
   const rules = sectionsOfType(cfg, 'perm_rule');
+  const everyone = openToEveryone(rules);
   const mine = rules.filter((r) => NETUI_RULE.test(r['.name']) && str(r.action) === 'allow');
-  if (mine.length) {
-    return { mode: 'chosen', devices: mine.map((r) => ({ section: r['.name'], ip: (str(r.int_addr) ?? '').replace(/\/32$/, ''), name: str(r.comment) ?? '' })) };
+  // (Only netui's: another rule that allows more makes it hand-written.)
+  if (mine.length && !everyone && rules.every((r) => denies(r) || mine.includes(r))) {
+    return { mode: 'chosen', everyone, devices: mine.map((r) => ({ section: r['.name'], ip: (str(r.int_addr) ?? '').replace(/\/32$/, ''), name: str(r.comment) ?? '' })) };
   }
   // Nothing but denials: nobody may open ports ("chosen", with no device yet).
-  if (rules.length > 0 && rules.every((r) => str(r.action) === 'deny')) return { mode: 'chosen', devices: [] };
+  if (rules.length > 0 && rules.every((r) => str(r.action) === 'deny')) return { mode: 'chosen', everyone, devices: [] };
   const stock =
     rules.length === 0 ||
     rules.every((r) => (str(r.int_addr) ?? ANY) === ANY && ((str(r.action) === 'allow' && str(r.ext_ports) === '1024-65535') || (str(r.action) === 'deny' && str(r.ext_ports) === '0-65535')));
-  return { mode: stock ? 'everyone' : 'custom', devices: [] };
+  return { mode: stock ? 'everyone' : 'custom', everyone, devices: [] };
 }
 
 const deny = { action: 'deny', ext_ports: '0-65535', int_addr: ANY, int_ports: '0-65535', comment: 'Default deny' };

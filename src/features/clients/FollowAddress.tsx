@@ -10,17 +10,18 @@ import { renameShareOps } from '../../model/sharing';
 import { Can, CanRow } from '../../components/Reach';
 
 export interface Follow {
-  /** Rules that name the old fixed address, pointed at the new one. */
+  /** Everything that names the address the device has now, pointed at the new one. */
   moves: UciOp[];
   /** Shares whose stored name says the device's old name. */
   renames: UciOp[];
 }
 
 /**
- * What names this device (shares, rules, forwards, VPN and internet choices
- * by its fixed address; shares by name), and what the change in the form does
- * to them: they move with a new address, stay behind when the address is let
- * go, and shares take a new name. Reports the ops; null until every config is read.
+ * What names this device (shares, rules, forwards, VPN and internet choices,
+ * DNS names and UPnP by its address, fixed or only leased; shares by name),
+ * and what the change in the form does to them: they move with a new address,
+ * stay behind when the address is let go, and shares take a new name. Reports
+ * the ops; null until every config is read.
  */
 export function FollowAddress({
   c,
@@ -41,9 +42,14 @@ export function FollowAddress({
 }) {
   const network = useUci('network');
   const mwan3 = useUci('mwan3');
-  const ready = !network.isPending && !mwan3.isPending;
-  const old = c.reservation?.ip ?? '';
-  const cfg = useMemo(() => ({ firewall: fw, network: network.data, mwan3: mwan3.data, clients, subnets }), [fw, network.data, mwan3.data, clients, subnets]);
+  const upnpd = useUci('upnpd');
+  const ready = !network.isPending && !mwan3.isPending && !upnpd.isPending;
+  const fixed = !!c.reservation?.ip;
+  const old = c.reservation?.ip ?? c.ip ?? '';
+  const cfg = useMemo(
+    () => ({ firewall: fw, network: network.data, mwan3: mwan3.data, upnpd: upnpd.data, dhcp, clients, subnets }),
+    [fw, network.data, mwan3.data, upnpd.data, dhcp, clients, subnets],
+  );
   const users = useMemo(() => addressUsers(old, cfg), [old, cfg]);
   const moving = !!old && draft.fixedIp && draft.ip !== old && isIPv4(draft.ip);
   const moves = useMemo(() => (moving ? followAddressOps(old, draft.ip, cfg) : []), [moving, old, draft.ip, cfg]);
@@ -51,7 +57,7 @@ export function FollowAddress({
   const key = JSON.stringify([moves, renames]);
   useEffect(() => onFollow(ready ? { moves, renames } : null), [ready, key]);
 
-  const label = moving ? `Moves to ${draft.ip}` : !draft.fixedIp ? `Left at ${old}` : 'Uses this address';
+  const label = moving ? `Moves to ${draft.ip}` : !draft.fixedIp && fixed ? `Left at ${old}` : 'Uses this address';
   return (
     <>
       {users.length > 0 && (

@@ -56,6 +56,18 @@ describe('runApply', () => {
     expect(h.phases).toEqual(['applying', 'waiting', 'confirming']);
   });
 
+  it('waits as long as the change needs to take effect before it confirms', async () => {
+    // A lockout confirmed before the firewall has reloaded would stay.
+    const h = harness();
+    let firstConfirm = 0;
+    h.deps.confirm = vi.fn(async () => {
+      firstConfirm ||= h.deps.now();
+      return [0];
+    });
+    await h.run({ packages: ['firewall'], settleS: 12 });
+    expect(firstConfirm - h.start).toBeGreaterThanOrEqual(12_000);
+  });
+
   it('keeps retrying confirm while the router is briefly unreachable', async () => {
     const confirm = vi
       .fn()

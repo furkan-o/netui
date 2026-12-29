@@ -5,7 +5,6 @@ import { useManagedDevices, useUci } from '../../api/queries';
 import type { UciConfig } from '../../api/types';
 import { getSession } from '../../api/ubus';
 import { useApply } from '../../api/useApply';
-import type { Purpose } from '../../model/access';
 import { displayName, type Client } from '../../model/clients';
 import {
   existingGroup,
@@ -23,8 +22,9 @@ import {
 import { useClients, useNetworks, useSwitch } from '../../model/hooks';
 import { attachedSubnets, networkLabel } from '../../model/network';
 import { editView } from '../../model/ports';
+import { loadPurposes, savePurposes } from '../../model/purposes';
 import { syncDiscoveryOps } from '../../model/sharing';
-import { normalizeWifi, wifiQrPayload } from '../../model/wifi';
+import { normalizeWifi, wifiQrPayload, type Security } from '../../model/wifi';
 import { ClientIcon } from '../../components/ClientIcon';
 import { IconCamera, IconCheckCircle, IconEthernet, IconLaptop, IconNetwork, IconPeople, IconQr, IconSystem, IconTv, IconWifi } from '../../components/icons';
 import { Can, CanRow, More } from '../../components/Reach';
@@ -35,35 +35,16 @@ import { Banner, Button, Card, Field, Page, Pill, Spinner, Toggle, ToggleRow, cx
 // "Split up my network": groups, devices, WiFi, review, then moving the
 // devices (model/homePlan.ts).
 
-const PURPOSE_KEY = 'netui.networkPurposes';
 const DONE_KEY = 'netui.homePlanDone';
 
-function savePurposes(add: Record<string, Purpose>) {
-  try {
-    const saved = JSON.parse(localStorage.getItem(PURPOSE_KEY) ?? '{}') as Record<string, Purpose>;
-    // What someone chose on the Access Map stays.
-    localStorage.setItem(PURPOSE_KEY, JSON.stringify({ ...add, ...saved }));
-  } catch {
-    // Private browsing: the Access Map asks again.
-  }
-}
-
-function loadPurposes(): Record<string, Purpose> {
-  try {
-    return JSON.parse(localStorage.getItem(PURPOSE_KEY) ?? '{}') as Record<string, Purpose>;
-  } catch {
-    return {};
-  }
-}
-
-/** What the last plan asked of the devices, kept while the page reloads after the change. */
 /** How a device gets to its group: by joining its WiFi, with its port, by hand, or later. */
 type How = 'wifi' | 'port' | 'manual' | 'away';
 
+/** What the last plan asked of the devices, kept while the page reloads after the change. */
 interface Done {
   /** The main network reaches a group now, and the discovery relay was not installed. */
   needsRelay?: boolean;
-  networks: { label: string; network: string; ssid?: string; key?: string }[];
+  networks: { label: string; network: string; ssid?: string; key?: string; security?: Security; hidden?: boolean }[];
   moves: { label: string; network: string; ssid?: string; items: { mac: string; name: string; how: How; port?: string }[] }[];
 }
 
@@ -145,7 +126,7 @@ function GroupCard({ n, m, clients }: { n?: Done['networks'][number]; m?: Done['
       <div class="flex flex-wrap items-stretch">
         {n?.ssid && n.key && (
           <div class="flex items-center gap-4 border-line px-5 py-4 md:border-r">
-            <QrCode value={wifiQrPayload({ ssid: n.ssid, security: 'sae-mixed', key: n.key, hidden: false })} size={112} label={`Join ${n.ssid}`} />
+            <QrCode value={wifiQrPayload({ ssid: n.ssid, security: n.security ?? 'sae-mixed', key: n.key, hidden: !!n.hidden })} size={112} label={`Join ${n.ssid}`} />
             <div class="min-w-0">
               <div class="flex items-center gap-1.5 font-medium break-all">
                 <IconWifi size={14} class="shrink-0 text-muted" /> {n.ssid}
@@ -261,11 +242,13 @@ export function HomePlanPage() {
   const { sw: shown } = useSwitch();
   const sw = shown && editView(shown);
   const wireless = useUci('wireless');
-  const aps = useManagedDevices(false).data ?? [];
+  const managed = useManagedDevices(false);
+  const aps = managed.data ?? [];
   const packages = usePackages().data;
   const relay = !!packages?.addons.discovery?.installed;
-  // hostapd's basic build starts no network that has BSS transition on.
-  const basicWifi = packages?.addons.mesh?.installed === false;
+  // hostapd's basic build starts no network that has BSS transition on: left
+  // out unless the full one is known to be there (not asked yet, or no answer).
+  const basicWifi = packages?.addons.mesh?.installed !== true;
   const apply = useApply();
   const readOnly = !!getSession()?.readOnly;
 
@@ -318,35 +301,36 @@ export function HomePlanPage() {
   const own = (wifi?.radios ?? []).filter((r) => !r.apsOnly && r.band !== '6g');
   const radios = (own.some((r) => r.enabled) ? own.filter((r) => r.enabled) : own).map((r) => r.section);
   const attached = useMemo(() => attachedSubnets(subnets, ifaces.data), [subnets, ifaces.data]);
-  const input = (ports: boolean) =>
-    sw && net && firewall.data
-      ? planHome({
-          create,
-          existing,
-          assign: Object.fromEntries(devices.map((c) => [c.mac, assigned(c)])),
-          ssidBase: base,
-          keys,
-          approval,
-          counting,
-          relay,
-          movePorts: ports,
-          sw,
-          network: net,
-          firewall: firewall.data,
-          wireless: wireless.data as UciConfig | undefined,
-          dhcp: dhcp.data,
-          subnets,
-          clients,
-          radios,
-          basicWifi,
-          attached,
-          ssids: wifi?.wlans.map((w) => w.ssid) ?? [],
-          aps: aps.map((d) => d.mac),
-        })
-      : undefined;
-  const plan: HomePlan | undefined = input(movePorts);
-  // Wired devices that would move with their port, whether or not that is switched on.
-  const withPorts = input(true);
+  // Planned twice: as chosen, and with the wired devices' ports moved, to offer that at all.
+  const [plan, withPorts] = useMemo<(HomePlan | undefined)[]>(() => {
+    if (!sw || !net || !firewall.data) return [undefined, undefined];
+    const input = {
+      create,
+      existing,
+      assign: Object.fromEntries(devices.map((c) => [c.mac, assigned(c)])),
+      ssidBase: base,
+      keys,
+      approval,
+      counting,
+      relay,
+      sw,
+      network: net,
+      firewall: firewall.data,
+      wireless: wireless.data as UciConfig | undefined,
+      dhcp: dhcp.data,
+      subnets,
+      clients,
+      radios,
+      basicWifi,
+      attached,
+      ssids: wifi?.wlans.map((w) => w.ssid) ?? [],
+      aps: aps.map((d) => d.mac),
+    };
+    const on = planHome({ ...input, movePorts: true });
+    return [movePorts ? on : planHome({ ...input, movePorts: false }), on];
+    // (create, radios and the assignments follow from what is listed.)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [chosen, existing, assign, devices, base, keys, approval, counting, relay, movePorts, sw, net, firewall.data, wireless.data, dhcp.data, subnets, clients, basicWifi, attached, wifi, managed.data]);
   const portMoves = withPorts?.ok ? withPorts.moves.flatMap((m) => m.ports.map((x) => ({ ...x, to: m.key }))) : [];
   const groupLabel = (k: GroupKey | 'family') => (k === 'family' ? `your main network (${networkLabel('lan')})` : GROUPS[k].label);
   // A group the main network reaches (to control a TV, watch a camera): apps there need the relay to find things.
@@ -370,7 +354,7 @@ export function HomePlanPage() {
     const wlanOf = (n: string) => wifi?.wlans.find((w) => w.enabled && w.network.includes(n) && w.ssid);
     const networks = plan.networks.map((n) => {
       const w = n.created ? undefined : wlanOf(n.network);
-      return { label: label(n.network), network: n.network, ssid: n.ssid ?? w?.ssid, key: n.key_ ?? (w?.key || undefined) };
+      return { label: label(n.network), network: n.network, ssid: n.ssid ?? w?.ssid, key: n.key_ ?? (w?.key || undefined), ...(w ? { security: w.security, hidden: w.hidden } : {}) };
     });
     const result: Done = {
       needsRelay: reaches && !relay,
@@ -398,6 +382,7 @@ export function HomePlanPage() {
       ...made.map((n) => `${GROUPS[n.key].label}: a new network${n.ssid ? `, with the WiFi “${n.ssid}”` : ''}, walled off from your other networks.`),
       ...(reached.length ? [`Your main network can reach ${reached.join(' and ')}; ${reached.length === 1 ? 'it' : 'they'} cannot reach your main network.`] : []),
       ...plan.moves.flatMap((m) => m.ports.map((x) => `Router port ${x.port} (${displayName(x.client)}) goes to ${groupLabel(m.key)}.`)),
+      ...plan.moves.flatMap((m) => m.breaks.map((x) => `${displayName(x.client)} gets a new address, so this stops working until you point it there: ${x.uses.join(', ')}.`)),
       ...(relay && reaches ? ['The Discovery Relay passes the names of TVs, speakers and printers between these networks.'] : []),
       ...(approval ? [`New devices on ${networkLabel('lan')} wait for your approval. Every device netui knows now is approved: the list of addresses below.`] : []),
       ...(counting ? ['The firewall counts the connections it refuses. netui’s firewall script does this (the same one that does speed limits).'] : []),
@@ -409,7 +394,8 @@ export function HomePlanPage() {
       disruptive: true,
       returnTo: '/settings/networks/plan',
       onConfirmed: () => {
-        savePurposes(plan.purposes);
+        // What someone chose on the Access Map stays.
+        savePurposes({ ...plan.purposes, ...loadPurposes() });
         try {
           sessionStorage.setItem(DONE_KEY, JSON.stringify(result));
         } catch {
@@ -707,6 +693,31 @@ export function HomePlanPage() {
                     {aps.length > 0 && create.length > 0 && <Can ok>Access points follow</Can>}
                   </CanRow>
                   </div>
+                  {plan.moves.some((m) => m.breaks.length) && (
+                    <div class="mt-3">
+                      <Banner tone="warn" role="status">
+                        A device gets a new address on its new network. What names the old one stops working until you point it there:
+                        <ul class="mt-1.5 space-y-1">
+                          {plan.moves.flatMap((m) => m.breaks).map((x) => (
+                            <li key={x.client.mac} class="flex flex-wrap items-center gap-1.5">
+                              <span class="font-medium">{displayName(x.client)}</span>
+                              {x.uses.map((u) => (
+                                <Pill key={u} tone="warn">
+                                  {u}
+                                </Pill>
+                              ))}
+                            </li>
+                          ))}
+                        </ul>
+                        <More class="mt-1.5" label="How to fix them">
+                          <p>
+                            Once the device is on its new network, open it under Client Devices, Settings, and change its fixed address to one
+                            there: everything that names the old address moves along in the same change. Or leave the device where it is.
+                          </p>
+                        </More>
+                      </Banner>
+                    </div>
+                  )}
                   {plan.moves.length > 0 && (
                     <p class="mt-3 text-xs text-muted">
                       <span class="rounded-full border border-accent/50 px-1.5 py-0.5">Outlined</span> devices are the ones you move afterwards;

@@ -64,6 +64,9 @@ export function parseBlockedSet(text: string): Attempt[] {
 /** Entries each list holds (the firewall script's set size): past this, new attempts are not recorded. */
 export const BLOCKED_CAPACITY = 1024;
 
+/** Whether a list is full. The two (IPv4, IPv6) fill up separately. */
+export const blockedFull = (r: BlockedReply): boolean => [r.v4, r.v6].some((t) => parseBlockedSet(t).length >= BLOCKED_CAPACITY - 8);
+
 export function parseBlocked(r: BlockedReply): Attempt[] {
   return [...parseBlockedSet(r.v4), ...parseBlockedSet(r.v6)];
 }

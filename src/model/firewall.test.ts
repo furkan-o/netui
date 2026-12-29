@@ -116,11 +116,11 @@ describe('block ops', () => {
 
   it('re-enables the disabled netui rule rather than adding another', () => {
     const [rule] = normalizeBlockRules(fixtures.uci.firewall());
-    expect(blockOps(mac, 'phone', rule)).toEqual([
+    expect(blockOps(mac, 'phone', rule, fixtures.uci.firewall())).toEqual([
       { op: 'unset', config: 'firewall', section: 'cfg0f92bd', options: ['enabled'] },
     ]);
-    expect(blockOps(mac, 'phone', { ...rule!, enabled: true })).toEqual([]);
-    expect(blockOps('02:00:00:00:00:01', 'x', undefined)).toEqual([
+    expect(blockOps(mac, 'phone', { ...rule!, enabled: true }, fixtures.uci.firewall())).toEqual([]);
+    expect(blockOps('02:00:00:00:00:01', 'x', undefined, fixtures.uci.firewall())).toEqual([
       { op: 'add', config: 'firewall', type: 'rule', values: blockRuleValues('02:00:00:00:00:01', 'x') },
     ]);
   });

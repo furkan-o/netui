@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { vmFixtures } from '../../test/fixtures';
+import { vmFixtures, wrxFixtures } from '../../test/fixtures';
 import { FakeRouter, stageOn } from '../../test/fakeRouter';
 import { localSubnets } from './network';
 import { normalizeSwitch } from './ports';
@@ -168,5 +168,22 @@ describe('the mesh follows the VLAN networks', () => {
     c.wireless.netui_mesh!.network_vlan = [`${v.vid}:t`];
     expect(meshList(renumberOps(c.sw, v.vid, 99, c.network, c.wireless))).toEqual([['99:t']]);
     expect(meshList(deleteNetworkOps(v.networks[0]!, c))).toEqual(['unset']);
+  });
+});
+
+describe('deleting a network netui’s own lists name', () => {
+  const list = (name: string, network: string[]) => ({ '.name': name, '.type': name, '.anonymous': false, '.index': 95, network }) as never;
+  it('takes it off the approval and relay lists, and drops a list with nothing left', () => {
+    const v = wrxFixtures('vlan');
+    const network = v.uci.network();
+    const ops = (approval: string[]) => {
+      const firewall = { ...v.uci.firewall(), netui_approval: list('netui_approval', approval), netui_discovery: list('netui_discovery', ['iot', 'lan']) };
+      return deleteNetworkOps('iot', { sw: normalizeSwitch(network, firewall, v.deviceStatus(), v.board()), network, dhcp: v.uci.dhcp(), firewall }).filter((o) => 'section' in o && o.section.startsWith('netui_'));
+    };
+    expect(ops(['lan', 'iot'])).toEqual([
+      { op: 'set', config: 'firewall', section: 'netui_approval', values: { network: ['lan'] } },
+      { op: 'delete', config: 'firewall', section: 'netui_discovery' },
+    ]);
+    expect(ops(['iot'])[0]).toEqual({ op: 'delete', config: 'firewall', section: 'netui_approval' });
   });
 });

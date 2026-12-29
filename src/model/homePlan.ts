@@ -8,6 +8,7 @@
 // gets that port moved and needs its cable plugged in again (a wired device
 // never asks for a new address by itself).
 
+import { addressUsers, keepAddressOps } from './addressUse';
 import type { UciConfig, UciValue } from '../api/types';
 import type { UciOp } from '../api/uci';
 import type { Purpose } from './access';
@@ -214,6 +215,8 @@ export interface Move {
   manual: Client[];
   /** Not connected right now: they join the group's WiFi (or get a port) when they are back. */
   away: Client[];
+  /** What names a moving device by the address it loses: port forwards, shares, rules, DNS names. */
+  breaks: { client: Client; uses: string[] }[];
 }
 
 export type HomePlan =
@@ -258,7 +261,7 @@ function dedupe(ops: UciOp[]): UciOp[] {
 
 export function planHome(p: HomePlanInput): HomePlan {
   if (p.sw.unsupported) return { ok: false, error: 'This router’s ports are set up in a way netui cannot change, so it cannot add networks.' };
-  if (!canAddVlan(p.sw)) return { ok: false, error: 'The switch has no room for more networks.' };
+  if (p.create.length && !canAddVlan(p.sw)) return { ok: false, error: 'The switch has no room for more networks.' };
   if (p.create.length && !p.ssidBase.trim()) return { ok: false, error: 'Give the WiFi a name.' };
   const wifiNames = new Set(p.ssids ?? []);
   for (const k of p.create) {
@@ -309,8 +312,10 @@ export function planHome(p: HomePlanInput): HomePlan {
     const network = to && netOf(to);
     // Where a device is not known (away), there is nothing to move: it joins the right WiFi when it comes back.
     if (!to || !network || !c.network || c.network === network) continue;
-    const m = moves.get(network) ?? { key: to as Move['key'], network, wifi: [], ports: [], manual: [], away: [] };
+    const m = moves.get(network) ?? { key: to as Move['key'], network, wifi: [], ports: [], manual: [], away: [], breaks: [] };
     moves.set(network, m);
+    const uses = addressUsers(c.reservation?.ip ?? c.ip ?? '', { firewall: p.firewall, network: p.network, dhcp: p.dhcp, clients: p.clients, subnets: p.subnets });
+    if (uses.length) m.breaks.push({ client: c, uses: uses.map((u) => u.label) });
     if (c.wireless) m.wifi.push(c);
     else if (!c.wired) m.away.push(c);
     else if (p.movePorts && c.wired?.alone && !c.wired.ap && !c.wired.mesh && p.sw.ports.some((x) => x.name === c.wired!.port && x.role !== 'wan')) {
@@ -386,6 +391,10 @@ export function planHome(p: HomePlanInput): HomePlan {
     ops.push(...approvalNetworkOps(p.firewall, 'lan', true, known, p.aps));
   }
   if (p.counting) ops.push(...watchOps(p.firewall, true));
+  // A moving device that rules name by a leased address: reserve it, so its
+  // settings still know which rules are its own after the move, and take them
+  // along when it gets a fixed address on the new network.
+  if (p.dhcp) for (const m of moves.values()) for (const x of m.breaks) if (!x.client.reservation?.ip) ops.push(...keepAddressOps(x.client, p.dhcp));
 
   const purposes: Record<string, Purpose> = { lan: 'trusted' };
   for (const k of p.create) purposes[GROUPS[k].name] = GROUPS[k].purpose;

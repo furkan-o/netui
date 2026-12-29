@@ -451,7 +451,7 @@ function upnp(cfg: UciConfig | undefined): Check {
     });
   }
   // With it on for everyone, say so: the Access Map lists what devices opened, and this is where to limit who may.
-  if (s && bool(s.enabled, false) && cfg && upnpPermissions(cfg).mode !== 'chosen') {
+  if (s && bool(s.enabled, false) && cfg && upnpPermissions(cfg).everyone) {
     findings.push({
       id: 'upnp-everyone',
       severity: 'info',

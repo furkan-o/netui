@@ -3,7 +3,7 @@ import type { UciConfig } from '../api/types';
 import { FakeRouter, stageOn } from '../../test/fakeRouter';
 import type { Client } from './clients';
 import type { Subnet } from './network';
-import { agoLabel, endLabel, groupAttempts, parseBlocked, parseBlockedSet, parseDuration, watchOn, watchOps } from './blocked';
+import { blockedFull, agoLabel, endLabel, groupAttempts, parseBlocked, parseBlockedSet, parseDuration, watchOn, watchOps } from './blocked';
 
 // The set as nft printed it in the 25.12.6 rootfs container
 // (scripts/test-discovery.sh's network, a camera on IoT trying the LAN).
@@ -93,5 +93,14 @@ describe('on and off', () => {
     const off = stageOn(new FakeRouter({ firewall: on }), watchOps(on, false)).firewall!;
     expect(watchOn(off)).toBe(false);
     expect(off.netui_limits).toBeDefined();
+  });
+});
+
+describe('a full list', () => {
+  const set = (n: number, v6 = false) =>
+    `table inet fw4 {\n\tset x {\n\t\ttimeout 7d\n\t\telements = { ${Array.from({ length: n }, (_, i) => `${v6 ? 'fd00::1 . fd00::2' : '192.168.1.1 . 192.168.2.1'} . tcp . ${i + 1} counter packets 1 bytes 60 expires 6d`).join(', ')} }\n\t}\n}`;
+  it('counts IPv4 and IPv6 apart: each list has its own room', () => {
+    expect(blockedFull({ on: true, partial: false, v4: set(600), v6: set(500, true) })).toBe(false);
+    expect(blockedFull({ on: true, partial: false, v4: set(1024), v6: '' })).toBe(true);
   });
 });

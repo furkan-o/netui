@@ -291,7 +291,8 @@ rlimit-nproc=3
 const sh = (cmd) => system(cmd + " >/dev/null 2>&1");
 // Restarts in the background: fw4 waits for this script, avahi takes a second.
 // (9: the lock of this script, which a background job must not keep.)
-const restart = () => sh(`(${INIT} enable; ${INIT} restart) </dev/null 9>&- &`);
+const later = (cmd) => system(`(${cmd}) </dev/null >/dev/null 2>&1 9>&- &`);
+const restart = () => later(`${INIT} enable; ${INIT} restart`);
 const running = () => sh(`${INIT} running`) == 0;
 
 if (want) {
@@ -310,14 +311,14 @@ else if (access(ORIG)) {
 	// Nothing to relay and the avahi was someone else`s: theirs again.
 	rename(ORIG, CONF);
 	if (running())
-		sh(`${INIT} restart </dev/null 9>&- &`);
+		later(`${INIT} restart`);
 }
 else {
 	// netui`s own avahi with nothing to relay: off, and listening nowhere.
 	if (current != conf(false))
 		writefile(CONF, conf(false));
 	if (running() || sh(`${INIT} enabled`) == 0)
-		sh(`(${INIT} stop; ${INIT} disable) </dev/null 9>&- &`);
+		later(`${INIT} stop; ${INIT} disable`);
 }
 '
 

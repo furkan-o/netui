@@ -42,6 +42,12 @@ export interface ApplyPlan {
   reconnect?: string[];
   /** Ways this device may lose the router for good, warned about in the review. */
   cutoff?: string[];
+  /**
+   * Seconds before the first confirm, when the change takes the router longer
+   * to put in place than the usual holdoff and could cut this browser off:
+   * confirming before it has taken effect would make a lockout permanent.
+   */
+  settleS?: number;
   /** What the change does, in plain sentences, shown above the list of settings. */
   summary?: string[];
   /**
@@ -62,6 +68,13 @@ export const RADAR_TIMEOUT_S = 120;
  * `probing` phase's `manual`). Within HANDOFF_MAX_MS.
  */
 export const HTTPS_MOVE_TIMEOUT_S = 120;
+
+/**
+ * Wait before confirming a change to who is approved. The router reloads its
+ * firewall a moment after the apply (procd's delay, fw4, then netui's script):
+ * measured about 2 s in all on a fast router, several on a slow one.
+ */
+export const APPROVAL_SETTLE_S = 12;
 
 export function planTimeout(plan: Pick<ApplyPlan, 'timeoutS'>): number {
   return plan.timeoutS ?? uci.APPLY_TIMEOUT_S;
@@ -150,7 +163,7 @@ export async function runApply(
   }
 
   onPhase({ phase: 'waiting', deadline });
-  await deps.sleep(plan.disruptive || plan.newAddress ? HOLDOFF_DISRUPTIVE_MS : HOLDOFF_MS);
+  await deps.sleep(Math.max(plan.disruptive || plan.newAddress ? HOLDOFF_DISRUPTIVE_MS : HOLDOFF_MS, (plan.settleS ?? 0) * 1000));
 
   const movesUi = plan.newAddress !== undefined && plan.newAddress !== deps.location.hostname;
   if (movesUi) return handOff(plan, plan.newAddress!, deadline, deps, onPhase);

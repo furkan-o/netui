@@ -5,7 +5,7 @@ import type { UciConfig } from '../api/types';
 import { getSession } from '../api/ubus';
 import { useApply } from '../api/useApply';
 import type { Place } from '../model/access';
-import { agoLabel, BLOCKED_CAPACITY, groupAttempts, parseBlocked, watchOn, watchOps, type AttemptGroup, type End } from '../model/blocked';
+import { agoLabel, blockedFull, groupAttempts, parseBlocked, watchOn, watchOps, type AttemptGroup, type End } from '../model/blocked';
 import { displayName, type Client } from '../model/clients';
 import { networkLabel, type Subnet } from '../model/network';
 import { ClientIcon } from './ClientIcon';
@@ -83,7 +83,7 @@ export function BlockedAttempts({
   const q = useBlocked(on);
   const attempts = useMemo(() => (q.data ? parseBlocked(q.data) : []), [q.data]);
   const groups = useMemo(() => groupAttempts(attempts, clients, subnets), [attempts, clients, subnets]);
-  const full = attempts.length >= BLOCKED_CAPACITY - 8;
+  const full = useMemo(() => !!q.data && blockedFull(q.data), [q.data]);
   const shown = focus ? groups.filter((g) => touches(g.from, focus) || touches(g.to, focus)) : groups;
   const limit = compact ? 5 : 12;
   const where = focus ? focusName(focus, clients) : undefined;

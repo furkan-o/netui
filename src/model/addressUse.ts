@@ -1,6 +1,7 @@
 // Rules that name a device by its address: firewall rules and port forwards
 // (shares, traffic rules, the DMZ, the VPN service's chosen devices), the VPN
-// service's routing rules and the per-device internet choice. A device is
+// service's routing rules, the per-device internet choice, local DNS names
+// and who may open ports (UPnP). A device is
 // only reliably at an address with a DHCP reservation, so:
 //   addressUsers   every place that names an address,
 //   followAddressOps  moves them all when the reservation's address changes,
@@ -14,6 +15,7 @@ import { inSubnet, isIPv4 } from '../lib/ip';
 import { clientSettings, clientSettingsOps, displayName, type Client } from './clients';
 import { DMZ_NAME } from './firewall';
 import type { Subnet } from './network';
+import { zoneOfNetwork } from './policy';
 import { shareSentenceOf } from './sharing';
 import { RULE_PREFIX, ruleOwner } from './trafficRules';
 
@@ -21,30 +23,44 @@ export interface AddressConfigs {
   firewall?: UciConfig;
   network?: UciConfig;
   mwan3?: UciConfig;
+  dhcp?: UciConfig;
+  upnpd?: UciConfig;
   /** Shares are described with today's device names when these are given. */
   clients?: Client[];
   subnets?: Subnet[];
 }
 
+type Pkg = 'firewall' | 'network' | 'mwan3' | 'dhcp' | 'upnpd';
+
 export interface AddressUse {
-  config: 'firewall' | 'network' | 'mwan3';
+  config: Pkg;
   section: string;
   /** "Port forward: Plex", "Share: laptop can print and scan on printer". */
   label: string;
 }
 
 /** Which options of which section types can name a device. */
-const WHERE: { config: 'firewall' | 'network' | 'mwan3'; types: string[]; keys: string[] }[] = [
+const WHERE: { config: Pkg; types: string[]; keys: string[] }[] = [
   { config: 'firewall', types: ['rule', 'redirect'], keys: ['src_ip', 'dest_ip'] },
   { config: 'network', types: ['rule', 'rule6'], keys: ['src', 'dest'] },
   { config: 'mwan3', types: ['rule'], keys: ['src_ip'] },
+  // Local DNS names: records, and dnsmasq's wildcard entries ("/home.lan/192.168.1.5").
+  { config: 'dhcp', types: ['domain'], keys: ['ip'] },
+  { config: 'dhcp', types: ['dnsmasq'], keys: ['address'] },
+  { config: 'upnpd', types: ['perm_rule'], keys: ['int_addr'] },
 ];
 
-/** The address itself, or the address as a one-host prefix. */
-const names = (v: string, ip: string) => v === ip || v === `${ip}/32`;
+/** The address itself, the address as a one-host prefix, or a DNS entry that ends in it. */
+const names = (v: string, ip: string) => v === ip || v === `${ip}/32` || (v.startsWith('/') && v.endsWith(`/${ip}`));
+const move = (v: string, from: string, to: string) => (names(v, from) ? (v === `${from}/32` ? `${to}/32` : v.startsWith('/') ? `${v.slice(0, -from.length)}${to}` : to) : v);
 
-function label(config: AddressUse['config'], s: UciSection, cfg: AddressConfigs): string {
+function label(config: Pkg, s: UciSection, cfg: AddressConfigs, ip: string): string {
   const name = str(s.name) ?? '';
+  if (config === 'upnpd') return 'May open ports (UPnP)';
+  if (config === 'dhcp') {
+    const wild = list(s.address).find((v) => names(v, ip));
+    return `DNS name: ${wild ? `*.${wild.split('/')[1]}` : name || 'Unnamed'}`;
+  }
   if (config === 'mwan3') return 'Internet choice for one device';
   if (config === 'network') return s['.name'].startsWith('netui_vpnclient_') ? 'VPN service: chosen devices' : `Routing rule ${s['.name']}`;
   if (s['.type'] === 'redirect') return name === DMZ_NAME ? 'DMZ' : `Port forward: ${name || 'Unnamed'}`;
@@ -66,17 +82,30 @@ export function addressUsers(ip: string, cfg: AddressConfigs): AddressUse[] {
     for (const t of w.types) {
       for (const s of sectionsOfType(c, t)) {
         if (!w.keys.some((k) => list(s[k]).some((v) => names(v, ip)))) continue;
-        const l = label(w.config as AddressUse['config'], s, cfg);
-        if (!out.some((u) => u.label === l)) out.push({ config: w.config as AddressUse['config'], section: s['.name'], label: l });
+        const l = label(w.config, s, cfg, ip);
+        if (!out.some((u) => u.label === l)) out.push({ config: w.config, section: s['.name'], label: l });
       }
     }
   }
   return out;
 }
 
-/** Ops that point every user of `from` at `to` instead, keeping each option's form (list or string, with or without /32). */
+/** The firewall zone of a local address. */
+function zoneAt(ip: string, cfg: AddressConfigs): string | undefined {
+  const network = cfg.subnets?.find((n) => inSubnet(ip, n.address, n.prefix))?.network;
+  return network && cfg.firewall ? zoneOfNetwork(cfg.firewall, network)?.name : undefined;
+}
+
+/**
+ * Ops that point every user of `from` at `to` instead, keeping each option's
+ * form (list or string, with or without /32). An address on another network is
+ * in another firewall zone: a rule that names the old zone names the new one,
+ * or it would never match again.
+ */
 export function followAddressOps(from: string, to: string, cfg: AddressConfigs): UciOp[] {
   if (!from || !to || from === to) return [];
+  const oldZone = zoneAt(from, cfg);
+  const newZone = zoneAt(to, cfg);
   const ops: UciOp[] = [];
   for (const w of WHERE) {
     const c = cfg[w.config];
@@ -87,8 +116,10 @@ export function followAddressOps(from: string, to: string, cfg: AddressConfigs):
         for (const k of w.keys) {
           const v = s[k];
           if (v === undefined || !list(v).some((x) => names(x, from))) continue;
-          const move = (x: string) => (x === from ? to : x === `${from}/32` ? `${to}/32` : x);
-          values[k] = Array.isArray(v) ? v.map(move) : move(String(v));
+          values[k] = Array.isArray(v) ? v.map((x) => move(x, from, to)) : move(String(v), from, to);
+          // (Only where the rule names nothing else on that side: another address may still be in the old zone.)
+          const side = k === 'dest_ip' ? 'dest' : 'src';
+          if (w.config === 'firewall' && oldZone && newZone && oldZone !== newZone && str(s[side]) === oldZone && list(v).length === 1) values[side] = newZone;
         }
         if (Object.keys(values).length) ops.push({ op: 'set', config: w.config, section: s['.name'], values });
       }
@@ -109,6 +140,8 @@ export type AddressHold =
 export function addressHold(value: string, ctx: { clients: Client[]; dhcp?: UciConfig; subnets: Subnet[] }): AddressHold | undefined {
   const ip = value.replace(/\/32$/, '');
   if (!isIPv4(ip) || !ctx.subnets.some((s) => inSubnet(ip, s.address, s.prefix))) return undefined;
+  // The router's own address: it does not move.
+  if (ctx.subnets.some((s) => s.gateway === ip)) return undefined;
   const host = ctx.dhcp && sectionsOfType(ctx.dhcp, 'host').find((h) => str(h.ip) === ip);
   if (host) return { state: 'fixed', client: ctx.clients.find((c) => c.reservation?.section === host['.name']), name: str(host.name) };
   const client = ctx.clients.find((c) => c.ip === ip);

@@ -23,7 +23,7 @@ function loadMine(): string[] {
   }
 }
 
-export function useLookAlikes(neighbors: Neighbor[], gatewayBssids: string[]): { found: LookAlike[]; unread: number; names: string[]; dismiss: (bssid: string) => void } {
+export function useLookAlikes(neighbors: Neighbor[], gatewayBssids: string[]): { found: LookAlike[]; asking: boolean; unread: number; names: string[]; dismiss: (bssid: string) => void } {
   const wireless = useUci('wireless').data;
   // (Only WiFi that is on: a switched-off leftover with a common name would flag every neighbor using it.)
   const ours = wireless ? normalizeWifi(wireless).wlans.filter((w) => w.enabled).map((w) => ({ ssid: w.ssid, security: w.security })) : [];
@@ -43,6 +43,7 @@ export function useLookAlikes(neighbors: Neighbor[], gatewayBssids: string[]): {
   const unread = aps.filter((d) => !d.online).length + radios.filter((q) => q.isError).length;
   return {
     found,
+    asking: first.length > 0 && waiting,
     unread,
     names: [...new Set(ours.map((w) => w.ssid).filter(Boolean))],
     dismiss: (bssid) => {
@@ -59,12 +60,15 @@ export function useLookAlikes(neighbors: Neighbor[], gatewayBssids: string[]): {
 
 export function LookAlikesCard({
   found,
+  asking,
   unread,
   dismiss,
   scanned,
   names,
 }: {
   found: LookAlike[];
+  /** Something uses our name, and the access points are still being asked whether it is theirs. */
+  asking: boolean;
   unread: number;
   dismiss: (bssid: string) => void;
   /** Networks the last scan found; undefined before any scan. */
@@ -72,6 +76,13 @@ export function LookAlikesCard({
   /** Our WiFi names that were compared. */
   names: string[];
 }) {
+  if (asking) {
+    return (
+      <p class="text-xs text-muted" role="status">
+        Another radio nearby uses the name of your WiFi. Asking your access points whether it is one of them…
+      </p>
+    );
+  }
   if (!found.length) {
     // After a scan: say that the check ran, and against what.
     return scanned !== undefined && names.length ? (

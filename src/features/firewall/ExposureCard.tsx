@@ -1,7 +1,7 @@
 import { Link } from 'wouter-preact';
 import { useUci } from '../../api/queries';
-import type { Path, Place } from '../../model/access';
-import type { ExposureItem } from '../../model/exposure';
+import { placeKey, type Path, type Place } from '../../model/access';
+import { exposureReason, type ExposureItem } from '../../model/exposure';
 import { normalizeUpnp } from '../../model/upnp';
 import { upnpPermissions } from '../../model/upnpPerm';
 import { IconGlobe, IconNetwork, IconRouter, IconServer } from '../../components/icons';
@@ -12,11 +12,13 @@ import { Card, Empty, Pill } from '../../components/ui';
 // the Access Map's own paths (model/exposure.ts). A row opens the map on it.
 
 /** Where an opening is closed: the port forwards, the device's own requests (UPnP), or the rule that opens it. */
-function closeAt(p: Path): { label: string; tab?: 'forwards' | 'rules'; href?: string }[] {
-  const out: { label: string; tab?: 'forwards' | 'rules'; href?: string }[] = [];
+function closeAt(p: Path): { label: string; tab?: 'forwards' | 'rules' | 'policies'; href?: string }[] {
+  const out: { label: string; tab?: 'forwards' | 'rules' | 'policies'; href?: string }[] = [];
   if (p.forwards.some((f) => !f.upnp)) out.push({ label: 'Close a port forward under Port Forwarding', tab: 'forwards' });
   if (p.forwards.some((f) => f.upnp)) out.push({ label: 'Opened by the device itself: see UPnP', href: '/settings/internet' });
-  return out.length ? out : [{ label: 'Change it under Traffic Rules', tab: 'rules' }];
+  if (out.length) return out;
+  // Open by the zones' policy, not by a rule: there is nothing about it under Traffic Rules.
+  return p.decided === 'policy' && p.base === 'allow' ? [{ label: 'Change it under Policies', tab: 'policies' }] : [{ label: 'Change it under Traffic Rules', tab: 'rules' }];
 }
 
 function icon(i: ExposureItem) {
@@ -31,12 +33,12 @@ export function ExposureCard({
 }: {
   items: ExposureItem[];
   onFocus: (p: Place) => void;
-  onTab: (t: 'forwards' | 'rules') => void;
+  onTab: (t: 'forwards' | 'rules' | 'policies') => void;
   behindNat?: boolean;
 }) {
   const upnpd = useUci('upnpd').data;
   const upnp = upnpd ? normalizeUpnp(upnpd) : undefined;
-  const anyoneOpens = !!upnp?.enabled && !!upnpd && upnpPermissions(upnpd).mode !== 'chosen';
+  const anyoneOpens = !!upnp?.enabled && !!upnpd && upnpPermissions(upnpd).everyone;
 
   return (
     <Card title="Open to the Internet" icon={<IconGlobe size={15} />} flush>
@@ -59,13 +61,13 @@ export function ExposureCard({
       ) : (
         <ul class="divide-y divide-line">
           {items.map((i) => (
-            <li key={i.title + i.what} class="pb-2">
+            <li key={placeKey(i.place)} class="pb-2">
               <button type="button" class="flex w-full items-start gap-3 px-5 pt-2.5 pb-1 text-left hover:bg-hover" onClick={() => onFocus(i.place)}>
                 <span class="mt-0.5 shrink-0 text-muted">{icon(i)}</span>
                 <span class="min-w-0 flex-1">
                   <span class="font-medium">{i.title}</span> <span class="text-xs text-muted">{i.what}</span>
-                  <span class="block truncate text-xs text-muted" title={i.path.why[0]?.text}>
-                    {i.path.why[0]?.text}
+                  <span class="block truncate text-xs text-muted" title={exposureReason(i.path)}>
+                    {exposureReason(i.path)}
                   </span>
                 </span>
                 <span class="flex shrink-0 flex-wrap justify-end gap-1">

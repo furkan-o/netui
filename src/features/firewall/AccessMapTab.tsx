@@ -36,6 +36,7 @@ import {
 } from '../../model/access';
 import { displayName, isOffline, type Client } from '../../model/clients';
 import { networkLabel, type Subnet } from '../../model/network';
+import { loadPurposes, savePurposes } from '../../model/purposes';
 import { PLAN } from './shared';
 
 // Firewall & Security > Access Map: who can start a connection to whom.
@@ -44,18 +45,6 @@ import { PLAN } from './shared';
 // against what it is for. Below, every network against every other.
 
 export type AccessTabLink = 'rules' | 'forwards' | 'policies' | 'filtering' | 'sharing';
-
-const PURPOSE_KEY = 'netui.networkPurposes';
-
-function loadPurposes(): Record<string, Purpose> {
-  try {
-    const saved = JSON.parse(localStorage.getItem(PURPOSE_KEY) ?? '{}') as Record<string, string>;
-    const known = new Set<string>(PURPOSES.map((p) => p.value));
-    return Object.fromEntries(Object.entries(saved).filter(([, v]) => known.has(v))) as Record<string, Purpose>;
-  } catch {
-    return {};
-  }
-}
 
 function usePurposes(): [Record<string, Purpose>, (network: string, p: Purpose | undefined) => void] {
   const [p, setP] = useState(loadPurposes);
@@ -66,11 +55,7 @@ function usePurposes(): [Record<string, Purpose>, (network: string, p: Purpose |
       if (purpose) next[network] = purpose;
       else delete next[network];
       setP(next);
-      try {
-        localStorage.setItem(PURPOSE_KEY, JSON.stringify(next));
-      } catch {
-        // Private browsing: the choice lasts for this page only.
-      }
+      savePurposes(next);
     },
   ];
 }

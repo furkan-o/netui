@@ -324,3 +324,29 @@ describe('changes left staged (Review of an interrupted apply)', () => {
     });
   });
 });
+
+describe('approvals', () => {
+  const section = (mac: string[], network = ['lan']) => ({ '.name': 'netui_approval', '.type': 'netui_approval', '.anonymous': false, '.index': 5, network, mac }) as never;
+  const fw = { netui_approval: section(['AA:00:00:00:00:01', 'AA:00:00:00:00:02']) } as UciConfig;
+  const set = (mac: string[], network = ['lan']): UciOp[] => [{ op: 'set', config: 'firewall', section: 'netui_approval', values: { mac, network } }];
+
+  it('waits for the firewall and warns when a device loses its approval', () => {
+    const i = applyImpact(set(['AA:00:00:00:00:02']), { firewall: fw }, HOST);
+    expect(i.settleS).toBe(12);
+    expect(i.cutoff).toEqual([expect.stringMatching(/^AA:00:00:00:00:01 loses its approval.*undoes the change/)]);
+    // The same for changes found staged.
+    const staged = changesImpact({ firewall: fw }, { firewall: [['remove', 'netui_approval', 'mac'], ['list-add', 'netui_approval', 'mac', 'AA:00:00:00:00:02']] }, HOST);
+    expect(staged).toEqual(i);
+  });
+
+  it('waits, without a warning, when a network starts to hold new devices', () => {
+    const on: UciOp[] = [{ op: 'add', config: 'firewall', type: 'netui_approval', name: 'netui_approval', values: { network: ['lan'], mac: ['AA:00:00:00:00:01'] } }];
+    expect(applyImpact(on, { firewall: {} }, HOST)).toEqual({ reconnect: [], cutoff: [], settleS: 12 });
+  });
+
+  it('has nothing to wait for when a device is approved or it all goes off', () => {
+    const none = { reconnect: [], cutoff: [] };
+    expect(applyImpact(set(['AA:00:00:00:00:01', 'AA:00:00:00:00:02', 'AA:00:00:00:00:03']), { firewall: fw }, HOST)).toEqual(none);
+    expect(applyImpact([{ op: 'delete', config: 'firewall', section: 'netui_approval' }], { firewall: fw }, HOST)).toEqual(none);
+  });
+});

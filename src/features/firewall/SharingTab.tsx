@@ -1,5 +1,6 @@
 import type { ComponentChildren } from 'preact';
 import { useMemo, useState } from 'preact/hooks';
+import { Link } from 'wouter-preact';
 import { usePackages } from '../../api/packages';
 import type { UciConfig } from '../../api/types';
 import { useApply } from '../../api/useApply';
@@ -25,6 +26,7 @@ import {
   type ShareContext,
   type ShareVerb,
 } from '../../model/sharing';
+import { withOps } from '../../model/reconnect';
 import { ClientIcon } from '../../components/ClientIcon';
 import { EdgeLabel, EdgeMark, type EdgeKind } from '../../components/AccessDiagram';
 import { IconChevronRight, IconNetwork, IconTrash } from '../../components/icons';
@@ -249,7 +251,17 @@ export function SharingTab({
   const answer = path && verdict(path);
   // A share adds something only where not everything is open yet.
   const fixable = !!path && !path.held && (path.level === 'none' || (path.level === 'some' && !WHOLE.test(path.label)));
-  const plan = verb && fixable ? planShare({ verb, src: src!, dest: dest! }, share, relay) : undefined;
+  // Blocks win over shares (model/shareOrder.ts): where a rule blocks this pair, a share would change nothing.
+  const blocker = useMemo(() => {
+    if (!fixable || !path || !a || !b) return undefined;
+    const p = planShare({ verb: verb ?? 'all', src: src!, dest: dest! }, share);
+    if (!p.ok) return undefined;
+    const after = pathBetween(a, b, { ...ctx, fw: withOps(fw, 'firewall', p.ops) });
+    if (after.level !== path.level || after.label !== path.label) return undefined;
+    return after.why.find((w) => w.tab === 'rules')?.text ?? 'A rule of the firewall blocks this.';
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [from, to, verb, ctx, share, fixable]);
+  const plan = verb && fixable && !blocker ? planShare({ verb, src: src!, dest: dest! }, share, relay) : undefined;
   const preview = !!plan?.ok;
 
   const netOf = (p: Party | undefined) => {
@@ -322,7 +334,22 @@ export function SharingTab({
                 {answer.label}. {sentence}
               </span>
 
-              {!verb ? (
+              {blocker ? (
+                <Banner
+                  tone="warn"
+                  role="status"
+                  actions={
+                    <>
+                      {verb && <Button onClick={() => setVerb(null)}>Back</Button>}
+                      <Link href="/settings/security/rules" class="inline-flex h-9 items-center rounded-lg border border-line bg-surface px-3.5 text-[13px] font-medium hover:bg-hover">
+                        Traffic Rules
+                      </Link>
+                    </>
+                  }
+                >
+                  A share cannot open this: a block wins over it. {blocker}
+                </Banner>
+              ) : !verb ? (
                 <>
                   {fixable && !readOnly && (
                     <div class="flex flex-wrap items-center gap-2">
@@ -355,7 +382,13 @@ export function SharingTab({
                   <span class="sr-only">Preview: {plan.sentence}.</span>
                   <CanRow>
                     <Can ok>{cap(VERBS[verb].noun)}</Can>
-                    {verb !== 'all' && <Can ok={false}>Anything else</Can>}
+                    {verb === 'cast' ? (
+                      <Can ok="partly" title="Casting needs many kinds of connection, so this opens every port, like “Everything”">
+                        Every other connection too
+                      </Can>
+                    ) : (
+                      verb !== 'all' && <Can ok={false}>Anything else</Can>
+                    )}
                     <Can ok={relay || verb === 'all' ? true : 'partly'} title={relay ? undefined : 'Takes the Discovery Relay add-on'}>
                       {relay || verb === 'all' ? 'Apps find it' : 'Apps find it: needs the relay'}
                     </Can>
@@ -432,12 +465,17 @@ export function SharingTab({
               const text = `${partyLabel(s.src, share)} can ${VERBS[s.verb].phrase} ${partyLabel(s.dest, share)}`;
               const f = encode(s.src, clients);
               const t = encode(s.dest, clients);
+              // Overridden by a block: say so, the row would claim a way that is not there.
+              const pa = f && placeOf(decode(f)!);
+              const pb = t && placeOf(decode(t)!);
+              const now = s.enabled && pa && pb ? pathBetween(pa, pb, ctx) : undefined;
+              const barred = now?.level === 'none' && now.decided === 'rule' && !now.held;
               const line = (
                 <ReachLine
                   from={<PartyEnd p={s.src} share={share} />}
                   to={<PartyEnd p={s.dest} share={share} />}
-                  kind={s.enabled ? (s.verb === 'all' || s.verb === 'cast' ? 'all' : 'some') : 'none'}
-                  label={s.enabled ? VERBS[s.verb].short : 'Off'}
+                  kind={s.enabled && !barred ? (s.verb === 'all' || s.verb === 'cast' ? 'all' : 'some') : 'none'}
+                  label={!s.enabled ? 'Off' : barred ? 'Blocked by a rule' : VERBS[s.verb].short}
                 />
               );
               return (

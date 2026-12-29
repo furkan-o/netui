@@ -93,7 +93,7 @@ describe('Client Devices', () => {
     expect(moves.textContent).toContain('Share: IoT can print and scan on laptop');
     await vi.waitFor(() => expect((within(drawer).getByRole('button', { name: 'Apply Changes' }) as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(within(drawer).getByRole('button', { name: 'Apply Changes' }));
-    expect((await review()).textContent).toContain('2 rules naming 10.231.1.50 move to 10.231.1.70 with the device.');
+    expect((await review()).textContent).toContain('2 settings naming 10.231.1.50 move to 10.231.1.70 with the device.');
     await applyReviewed();
 
     expect(router.configs.dhcp!.cfg05fe63).toMatchObject({ ip: '10.231.1.70' });
@@ -401,5 +401,26 @@ describe('a repeater that puts the devices behind it under its own MAC (issue #2
       (s) => s['.type'] === 'rule' && String(s.src_mac).toLowerCase() === REPEATER_WIFI,
     );
     expect(rule).toMatchObject({ target: 'REJECT' });
+  });
+
+  it('warns before it takes back an approval: it may be this device’s own', async () => {
+    router.configs.firewall!.netui_approval = { '.name': 'netui_approval', '.type': 'netui_approval', '.anonymous': false, '.index': 99, network: ['lan'], mac: ['02:4E:55:00:01:10', UNNAMED] } as never;
+    const drawer = await openClient('laptop');
+    fireEvent.click(within(drawer).getByRole('tab', { name: 'Settings' }));
+    fireEvent.click(await within(drawer).findByRole('button', { name: 'Take Back' }));
+    expect((await review()).textContent).toMatch(/02:4E:55:00:01:10 loses its approval.*If that is this device, the router undoes the change/);
+  });
+
+  it('moves rules that name the address a device only leases', async () => {
+    router.configs.firewall!.pf_phone = { '.name': 'pf_phone', '.type': 'redirect', '.anonymous': true, '.index': 98, name: 'Game', src: 'wan', src_dport: '3074', dest: 'lan', dest_ip: '10.231.1.192', target: 'DNAT' } as never;
+    const drawer = await openClient(UNNAMED.toLowerCase());
+    fireEvent.click(within(drawer).getByRole('tab', { name: 'Settings' }));
+    fireEvent.click(await within(drawer).findByRole('switch', { name: 'Fixed IP address' }));
+    fireEvent.input(within(drawer).getByLabelText('IP address'), { target: { value: '10.231.1.61' } });
+    expect((await within(drawer).findByText('Moves to 10.231.1.61')).parentElement!.textContent).toContain('Port forward: Game');
+    await vi.waitFor(() => expect((within(drawer).getByRole('button', { name: 'Apply Changes' }) as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(within(drawer).getByRole('button', { name: 'Apply Changes' }));
+    await applyReviewed();
+    expect(router.configs.firewall!.pf_phone).toMatchObject({ dest_ip: '10.231.1.61' });
   });
 });

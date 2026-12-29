@@ -65,20 +65,35 @@ export interface ApplyTarget {
   stagedImpact?(changes: Record<string, UciChange[]>, timeoutS: number): Promise<Impact | undefined>;
 }
 
-/** Network and wireless as committed, plus anything already staged in this session. */
+/** Which devices are approved (model/approval.ts): the one part of the firewall read for its impact. */
+const APPROVAL = 'netui_approval';
+
+/** Network, wireless and approvals as committed, plus anything already staged in this session. */
 async function gatewayImpact(ops: UciOp[], timeoutS: number): Promise<Impact | undefined> {
+  const approval = ops.some((o) => o.config === 'firewall' && (o.op === 'add' ? o.name : o.section) === APPROVAL);
   const touched = (pkg: 'network' | 'wireless') => (ops.some((o) => o.config === pkg) ? getConfig(pkg) : undefined);
-  if (!ops.some((o) => o.config === 'network' || o.config === 'wireless')) return undefined;
-  const [{ applyImpact }, network, wireless] = await Promise.all([import('../model/reconnect'), touched('network'), touched('wireless')]);
-  return applyImpact(ops, { network, wireless }, window.location.hostname, timeoutS);
+  if (!approval && !ops.some((o) => o.config === 'network' || o.config === 'wireless')) return undefined;
+  const [{ applyImpact }, network, wireless, firewall] = await Promise.all([
+    import('../model/reconnect'),
+    touched('network'),
+    touched('wireless'),
+    approval ? getConfig('firewall') : undefined,
+  ]);
+  return applyImpact(ops, { network, wireless, firewall }, window.location.hostname, timeoutS);
 }
 
-/** Staged network/wireless changes against the committed configs. */
+/** Staged changes to the same against the committed configs. */
 async function gatewayStagedImpact(changes: Record<string, UciChange[]>, timeoutS: number): Promise<Impact | undefined> {
+  const approval = !!changes.firewall?.some(([, section]) => section === APPROVAL);
   const touched = (pkg: 'network' | 'wireless') => (changes[pkg]?.length ? getCommittedConfig(pkg) : undefined);
-  if (!changes.network?.length && !changes.wireless?.length) return undefined;
-  const [{ changesImpact }, network, wireless] = await Promise.all([import('../model/reconnect'), touched('network'), touched('wireless')]);
-  return changesImpact({ network, wireless }, changes, window.location.hostname, timeoutS);
+  if (!approval && !changes.network?.length && !changes.wireless?.length) return undefined;
+  const [{ changesImpact }, network, wireless, firewall] = await Promise.all([
+    import('../model/reconnect'),
+    touched('network'),
+    touched('wireless'),
+    approval ? getCommittedConfig('firewall') : undefined,
+  ]);
+  return changesImpact({ network, wireless, firewall }, changes, window.location.hostname, timeoutS);
 }
 
 /**
@@ -103,8 +118,10 @@ export function withImpact(
     reconnect.length ? RECONNECT_TIMEOUT_S : 0,
     byHand ? HTTPS_MOVE_TIMEOUT_S : 0,
   );
+  const settleS = Math.max(plan.settleS ?? 0, impact?.settleS ?? 0);
   return {
     ...plan,
+    ...(settleS ? { settleS } : {}),
     ...(newAddress ? { newAddress } : {}),
     ...(reconnect.length ? { reconnect } : {}),
     ...(cutoff.length ? { cutoff } : {}),

@@ -4,6 +4,7 @@ import { resetRouter, router } from '../../../test/fakeRouter';
 import { renderApp } from '../../../test/renderApp';
 import { wireless } from '../../../test/wireless';
 import { traffic } from '../../model/traffic';
+import { recorded, seedDevices } from '../../../test/fakeReads/devices';
 
 vi.mock('../../api/ubus', async (orig) => (await import('../../../test/fakeRouter')).fakeUbusModule(await orig()));
 
@@ -58,6 +59,25 @@ describe('Insights: look-alike WiFi', () => {
     expect(within(screen.getByRole('table')).getByText('Look-alike')).toBeTruthy();
     fireEvent.click(within(card).getByRole('button', { name: 'This Is Mine' }));
     await vi.waitFor(() => expect(screen.queryByRole('heading', { name: 'Look-Alike WiFi' })).toBeNull());
+  });
+});
+
+describe('Insights: look-alike WiFi with access points', () => {
+  it('gives no all-clear while it still asks the access points', async () => {
+    localStorage.removeItem('netui.lookAlikesMine');
+    seedDevices(router, { managed: [recorded.device] });
+    let answer = false;
+    router.overrides.push((c) =>
+      c.object === 'iwinfo' && c.method === 'scan' && (c.args as { device: string }).device === 'phy0-ap0'
+        ? { results: [{ band: 5, bssid: '0a:11:22:33:44:66', channel: 44, encryption: { enabled: false }, mhz: 5220, mode: 'Master', signal: -48, ssid: 'Home' }] }
+        : undefined,
+    );
+    router.overrides.push((c) => (c.object === 'netui.devices' && (c.method === 'batch' || c.method === 'call') && !answer ? new Promise(() => {}) : undefined));
+    renderApp('#/insights');
+    fireEvent.click(await screen.findByRole('button', { name: 'Scan' }));
+    expect(await screen.findByText(/Asking your access points/)).toBeTruthy();
+    expect(screen.queryByText(/No look-alike WiFi/)).toBeNull();
+    answer = true;
   });
 });
 

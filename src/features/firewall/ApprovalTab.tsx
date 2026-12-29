@@ -111,7 +111,7 @@ export function ApprovalTab({ fw, subnets, clients }: { fw: UciConfig; subnets: 
                   </span>
                   {!readOnly && (
                     <>
-                      <Button disabled={apply.busy} onClick={() => void apply.start(blockOps(frameMac(c), displayName(c), c.block), plan)}>
+                      <Button disabled={apply.busy} onClick={() => void apply.start(blockOps(frameMac(c), displayName(c), c.block, fw), plan)}>
                         <IconBlock size={14} /> Block
                       </Button>
                       <Button variant="primary" disabled={apply.busy} onClick={() => void apply.start(approveOps(fw, [c]), plan)}>

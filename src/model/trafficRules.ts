@@ -21,6 +21,7 @@ import { isPortSpec, normalizeBlockRules } from './firewall';
 import { clientSettings, clientSettingsOps, displayName, type Client } from './clients';
 import type { Subnet } from './network';
 import { internetZone, zoneList, zoneOfNetwork } from './policy';
+import { sharesAfterOps } from './shareOrder';
 
 export const RULE_PREFIX = 'netui: rule ';
 
@@ -182,10 +183,15 @@ export function trafficRuleOps(d: TrafficRuleDraft, section: string | undefined,
     // A rule made elsewhere keeps its own name, and a block keeps dropping if it dropped.
     if (!str(old?.name)?.startsWith(RULE_PREFIX)) values.name = d.name.trim();
     if (d.action === 'block' && str(old?.target)?.toUpperCase() === 'DROP') values.target = 'DROP';
-    return [...diffSection('firewall', section, old, values), ...keepOps(d, ctx)];
+    const diff = diffSection('firewall', section, old, values);
+    return [...diff, ...(diff.length && d.enabled && d.action === 'block' ? sharesAfterOps(ctx.fw, section) : []), ...keepOps(d, ctx)];
   }
   const set = Object.fromEntries(Object.entries(values).filter(([, v]) => v.length > 0));
-  return [{ op: 'add', config: 'firewall', type: 'rule', values: set }, ...keepOps(d, ctx)];
+  return [
+    { op: 'add', config: 'firewall', type: 'rule', values: set },
+    ...(d.enabled && d.action === 'block' ? sharesAfterOps(ctx.fw) : []),
+    ...keepOps(d, ctx),
+  ];
 }
 
 // ---------------------------------------------------------------------------
@@ -229,6 +235,8 @@ export function readDraft(s: UciSection, ctx: RuleCtx): TrafficRuleDraft | undef
     if (srcIps.length || srcZone !== '*') return undefined;
     d.source = 'devices';
     d.macs = macs.map(normalizeMac).filter((m): m is string => m !== null);
+    // "Everyone but this one" ("!aa:bb:...") is not something the form can say.
+    if (d.macs.length !== macs.length) return undefined;
   } else if (srcZone === '*' && srcIps.length) {
     d.source = 'ip';
     d.srcIp = srcIps.join(' ');
@@ -262,7 +270,8 @@ export function readDraft(s: UciSection, ctx: RuleCtx): TrafficRuleDraft | undef
   const p = (['all', 'tcp udp', 'tcp', 'udp', 'icmp'] as const).find((x) => x === proto || (x === 'tcp udp' && proto === 'udp tcp'));
   if (!p) return undefined;
   d.proto = p;
-  d.port = list(s.dest_port).join(' ');
+  // (LuCI takes "8000:8100" too.)
+  d.port = list(s.dest_port).join(' ').replace(/:/g, '-');
 
   const days = readDays(s.weekdays);
   if (!days) return undefined;
@@ -285,6 +294,19 @@ function shownElsewhere(fw: UciConfig): Set<string> {
 }
 
 /**
+ * The draft for a rule the form may edit. netui's other pages write rules of
+ * their own: changed there, never here. A rule made elsewhere must also pass
+ * the form's checks as it is (it may use IPv6 or "!" addresses, say), or it
+ * would open and never save.
+ */
+function editable(s: UciSection, managed: boolean, ctx: RuleCtx): TrafficRuleDraft | undefined {
+  if (!managed && ruleOwner(s)) return undefined;
+  const d = readDraft(s, ctx);
+  if (!d || managed) return d;
+  return Object.keys(validateTrafficRule(d, { ...ctx, dhcp: ctx.dhcp ?? {} }, d)).length ? undefined : d;
+}
+
+/**
  * Forward rules between zones: netui's own, plus any other rule with a
  * destination. Input rules (no dest) are router access, listed separately.
  */
@@ -302,8 +324,7 @@ export function normalizeTrafficRules(ctx: RuleCtx): TrafficRule[] {
         enabled: bool(s.enabled, true),
         target: (str(s.target) ?? 'DROP').toUpperCase(),
         owner: managed ? undefined : ruleOwner(s),
-        // netui's other pages write rules of their own: changed there, never here.
-        draft: managed || !ruleOwner(s) ? readDraft(s, ctx) : undefined,
+        draft: editable(s, managed, ctx),
         raw: s,
       };
     });
@@ -318,9 +339,12 @@ function validAddress(a: string): boolean {
   return isIPv4(a) || parseCidr(a) !== null;
 }
 
-export function validateTrafficRule(d: TrafficRuleDraft, ctx: RuleCtx): Partial<Record<keyof TrafficRuleDraft, string>> {
+/** `was`: the rule as it is on the router; a name it already has (or lacks) is fine. */
+export function validateTrafficRule(d: TrafficRuleDraft, ctx: RuleCtx, was?: TrafficRuleDraft): Partial<Record<keyof TrafficRuleDraft, string>> {
   const e: Partial<Record<keyof TrafficRuleDraft, string>> = {};
-  if (!d.name.trim()) e.name = 'Give the rule a name.';
+  if (was && d.name === was.name) {
+    // Unchanged.
+  } else if (!d.name.trim()) e.name = 'Give the rule a name.';
   else if (d.name.length > 50) e.name = 'Keep the name under 50 characters.';
   if (d.source === 'network') {
     if (!ctx.subnets.some((s) => s.network === d.srcNetwork)) e.srcNetwork = 'Choose a network.';

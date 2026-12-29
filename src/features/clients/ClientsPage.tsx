@@ -403,7 +403,7 @@ function Settings({ c, clients, subnets, dhcp, fw }: { c: Client; clients: Clien
   const [follow, setFollow] = useState<Follow | null>(null);
   if (!draft) return null;
   const error = validateClientSettings(draft, c, subnets, dhcp);
-  const old = c.reservation?.ip;
+  const old = c.reservation?.ip ?? c.ip;
   const moving = !!old && !!fw && draft.fixedIp && draft.ip !== old;
   const renaming = !!fw && !!draft.alias && draft.alias !== (c.reservation?.name ?? '');
   const name = displayName(c);
@@ -473,7 +473,7 @@ function Settings({ c, clients, subnets, dhcp, fw }: { c: Client; clients: Clien
               const moves = moving ? follow?.moves ?? [] : [];
               const renames = follow?.renames ?? [];
               const summary = [
-                ...(moves.length ? [`${moves.length} rule${moves.length === 1 ? '' : 's'} naming ${old} move${moves.length === 1 ? 's' : ''} to ${draft.ip} with the device.`] : []),
+                ...(moves.length ? [`${moves.length} setting${moves.length === 1 ? '' : 's'} naming ${old} move${moves.length === 1 ? 's' : ''} to ${draft.ip} with the device.`] : []),
                 ...(renames.length ? [`${renames.length} share${renames.length === 1 ? '' : 's'} take${renames.length === 1 ? 's' : ''} the new name ${draft.alias}.`] : []),
               ];
               void apply.start([...clientSettingsOps(draft, c, dhcp), ...moves, ...renames], {
@@ -535,8 +535,8 @@ function Settings({ c, clients, subnets, dhcp, fw }: { c: Client; clients: Clien
             <p class="text-muted">Stop this device from reaching the internet and other networks.</p>
             <Button
               variant="danger"
-              disabled={apply.busy}
-              onClick={() => apply.start(blockOps(frameMac(c), name, block), { returnTo: path(c) })}
+              disabled={apply.busy || !fw}
+              onClick={() => apply.start(blockOps(frameMac(c), name, block, fw!), { returnTo: path(c) })}
             >
               <IconBlock size={14} /> Block
             </Button>

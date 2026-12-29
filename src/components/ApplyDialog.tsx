@@ -2,6 +2,7 @@ import { useEffect, useState } from 'preact/hooks';
 import { planTimeout, type ApplyPhase, type ApplyPlan, type ApplyResult } from '../api/apply';
 import type { UciChange, UciSection } from '../api/types';
 import { isHostName } from '../lib/ip';
+import { SHARE_SECTION } from '../model/shareOrder';
 import type { ApplyController } from '../api/useApply';
 import { Modal } from './overlay';
 import { Banner, Button, Spinner, cx } from './ui';
@@ -16,6 +17,8 @@ export interface ChangeLine {
   value?: string;
   /** For a section created in this change set: its options, folded in. */
   fields?: { option: string; value: string }[];
+  /** Deleted and added again unchanged: only its place in the config changes. */
+  moved?: boolean;
 }
 
 /**
@@ -52,7 +55,10 @@ export function describeChanges(changes: UciChange[]): ChangeLine[] {
     if (list) lists.set(key, line);
   };
   const addSection = (section: string, type: string) => {
-    const line: ChangeLine = { kind: 'add', section, value: type };
+    // A share written again word for word, behind a new block (model/shareOrder.ts): only its place changes.
+    const gone = SHARE_SECTION.test(section) ? out.findIndex((l) => l.kind === 'remove' && l.section === section && !l.option) : -1;
+    if (gone >= 0) out.splice(gone, 1);
+    const line: ChangeLine = { kind: 'add', section, value: type, ...(gone >= 0 ? { moved: true } : {}) };
     added.set(section, line);
     out.push(line);
   };
@@ -181,7 +187,14 @@ function ChangeList({
           <h3 class="mb-1 text-xs font-semibold tracking-wide text-muted uppercase">{PACKAGE_LABEL[pkg] ?? pkg}</h3>
           <ul class="divide-y divide-line rounded-md border border-line font-mono text-xs">
             {describeChanges(list).map((l, i) =>
-              l.kind === 'add' ? (
+              l.moved ? (
+                <li key={i} class="flex gap-2 px-3 py-1.5 font-sans">
+                  <Marker kind="set" />
+                  <span class="min-w-0 flex-1 break-all">
+                    Share "{l.fields?.find((f) => f.option === 'name')?.value ?? l.section}" <span class="text-muted">now comes after the block</span>
+                  </span>
+                </li>
+              ) : l.kind === 'add' ? (
                 <li key={i} class="px-3 py-1.5">
                   <div class="flex gap-2">
                     <Marker kind="add" />

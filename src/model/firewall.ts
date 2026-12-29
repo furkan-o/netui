@@ -1,3 +1,4 @@
+import { sharesAfterOps } from './shareOrder';
 import type { UciConfig, UciSection, UciValue } from '../api/types';
 import { bool, diffSection, list, sectionsOfType, str, type UciOp } from '../api/uci';
 import { inSubnet, isIPv4, parseCidr } from '../lib/ip';
@@ -121,13 +122,16 @@ export function blockRuleValues(mac: string, label: string): Record<string, UciV
   };
 }
 
-/** Ops to block `mac`: re-enable a disabled netui rule for it, else add one. */
-export function blockOps(mac: string, label: string, existing: BlockRule | undefined): UciOp[] {
+/**
+ * Ops to block `mac`: re-enable a disabled netui rule for it, else add one.
+ * Shares go behind it (shareOrder.ts), or a blocked device could still use them.
+ */
+export function blockOps(mac: string, label: string, existing: BlockRule | undefined, fw: UciConfig): UciOp[] {
   if (existing?.managed && !existing.enabled) {
-    return [{ op: 'unset', config: 'firewall', section: existing.section, options: ['enabled'] }];
+    return [{ op: 'unset', config: 'firewall', section: existing.section, options: ['enabled'] }, ...sharesAfterOps(fw, existing.section)];
   }
   if (existing?.enabled) return [];
-  return [{ op: 'add', config: 'firewall', type: 'rule', values: blockRuleValues(mac, label) }];
+  return [{ op: 'add', config: 'firewall', type: 'rule', values: blockRuleValues(mac, label) }, ...sharesAfterOps(fw)];
 }
 
 /**

@@ -80,4 +80,47 @@ describe('whether an address is fixed to a device', () => {
       { op: 'add', config: 'dhcp', type: 'host', values: { mac: ['AA:00:00:00:00:02'], ip: '192.168.1.120' } },
     ]);
   });
+
+  it('says nothing about the router’s own address', () => {
+    expect(addressHold('192.168.1.1', ctx)).toBeUndefined();
+  });
+});
+
+describe('what else names an address', () => {
+  const dhcp: UciConfig = {
+    d: sec('d', 'domain', { name: 'nas.lan', ip: '192.168.1.50' }),
+    m: sec('m', 'dnsmasq', { address: ['/home.lan/192.168.1.50', '/other.lan/192.168.1.5'] }),
+  };
+  const upnpd: UciConfig = { netui_upnp_1: sec('netui_upnp_1', 'perm_rule', { action: 'allow', int_addr: '192.168.1.50/32' }) };
+
+  it('moves DNS names, wildcards included, and the UPnP permission', () => {
+    expect(addressUsers('192.168.1.50', { dhcp, upnpd }).map((u) => u.label)).toEqual(['DNS name: nas.lan', 'DNS name: *.home.lan', 'May open ports (UPnP)']);
+    expect(followAddressOps('192.168.1.50', '192.168.1.60', { dhcp, upnpd })).toEqual([
+      { op: 'set', config: 'dhcp', section: 'd', values: { ip: '192.168.1.60' } },
+      { op: 'set', config: 'dhcp', section: 'm', values: { address: ['/home.lan/192.168.1.60', '/other.lan/192.168.1.5'] } },
+      { op: 'set', config: 'upnpd', section: 'netui_upnp_1', values: { int_addr: '192.168.1.60/32' } },
+    ]);
+  });
+
+  it('takes the firewall zone along to another network', () => {
+    const subnets: Subnet[] = [
+      { network: 'lan', address: '192.168.1.0', prefix: 24, gateway: '192.168.1.1' },
+      { network: 'iot', address: '192.168.10.0', prefix: 24, gateway: '192.168.10.1' },
+    ];
+    const fw: UciConfig = {
+      zl: sec('zl', 'zone', { name: 'lan', network: ['lan'] }),
+      zi: sec('zi', 'zone', { name: 'iot', network: ['iot'] }),
+      pf: sec('pf', 'redirect', { name: 'Plex', src: 'wan', dest: 'lan', dest_ip: '192.168.1.50', target: 'DNAT' }),
+      any: sec('any', 'rule', { name: 'netui: rule To TV', src: 'lan', dest: '*', dest_ip: ['192.168.1.50'] }),
+      two: sec('two', 'rule', { name: 'Two', src: 'wan', dest: 'lan', dest_ip: ['192.168.1.50', '192.168.1.51'] }),
+    };
+    const values = (ip: string) => Object.fromEntries(followAddressOps('192.168.1.50', ip, { firewall: fw, subnets }).map((o) => (o.op === 'set' ? [o.section, o.values] : [])));
+    expect(values('192.168.10.50')).toEqual({
+      pf: { dest_ip: '192.168.10.50', dest: 'iot' },
+      any: { dest_ip: ['192.168.10.50'] },
+      // The other address is still on the LAN: its zone stays.
+      two: { dest_ip: ['192.168.10.50', '192.168.1.51'] },
+    });
+    expect(values('192.168.1.60').pf).toEqual({ dest_ip: '192.168.1.60' });
+  });
 });

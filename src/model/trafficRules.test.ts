@@ -223,3 +223,35 @@ describe('rules made elsewhere', () => {
     expect(rule.draft).toBeUndefined();
   });
 });
+
+describe('what the form cannot say stays read-only', () => {
+  const draft = (x: Record<string, unknown>) => {
+    const r = { '.name': 'r', '.type': 'rule', '.anonymous': true, '.index': 50, name: 'x', src: 'lan', dest: 'wan', proto: 'all', target: 'REJECT', ...x } as never;
+    const fw = { ...ctx().fw, r };
+    const rule = normalizeTrafficRules({ fw, subnets }).find((y) => y.section === 'r')!;
+    return { d: rule.draft, fw };
+  };
+
+  it('never drops "everyone but this device"', () => {
+    expect(draft({ src: '*', src_mac: ['!AA:BB:CC:DD:EE:FF'] }).d).toBeUndefined();
+    expect(draft({ src: '*', src_mac: ['AA:BB:CC:DD:EE:01', '!AA:BB:CC:DD:EE:FF'] }).d).toBeUndefined();
+  });
+
+  it('offers no editor for a rule it could not save', () => {
+    expect(draft({ dest: '*', dest_ip: ['fd00::10'] }).d).toBeUndefined();
+    expect(draft({ dest: '*', dest_ip: ['!192.168.1.5'] }).d).toBeUndefined();
+  });
+
+  it('edits a rule with a long name, none, or LuCI’s way of writing a range, and leaves the name be', () => {
+    const long = 'a rule somebody gave a really long and descriptive name to';
+    for (const name of [long, undefined]) {
+      const { d, fw } = draft({ name, proto: 'tcp', dest_port: '8000:8100' });
+      expect(d).toMatchObject({ name: name ?? '', port: '8000-8100' });
+      const off = { ...d!, enabled: false };
+      expect(validateTrafficRule(off, { fw, subnets }, d)).toEqual({});
+      const ops = trafficRuleOps(off, 'r', { fw, subnets });
+      expect(ops).toEqual([{ op: 'set', config: 'firewall', section: 'r', values: { dest_port: '8000-8100', enabled: '0' } }]);
+    }
+    expect(validateTrafficRule({ ...draft({}).d!, name: '' }, ctx(), draft({}).d)).toHaveProperty('name');
+  });
+});

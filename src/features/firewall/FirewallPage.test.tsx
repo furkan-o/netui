@@ -298,4 +298,56 @@ describe('Firewall & Security', () => {
     await applyReviewed();
     expect(router.configs.firewall!.netui_dns_lan!.enabled).toBeUndefined();
   });
+
+  it('goes back to the tab before, the first one included', async () => {
+    renderApp('#/settings/security');
+    const selected = () => within(screen.getByRole('tab', { name: 'Policies' }).closest('[role="tablist"]') as HTMLElement).getByRole('tab', { selected: true }).textContent;
+    fireEvent.click(await screen.findByRole('tab', { name: 'Traffic Rules' }));
+    await waitFor(() => expect(selected()).toBe('Traffic Rules'));
+    fireEvent.click(screen.getByRole('tab', { name: 'Port Forwarding' }));
+    await waitFor(() => expect(selected()).toBe('Port Forwarding'));
+    history.back();
+    await waitFor(() => expect(selected()).toBe('Traffic Rules'));
+    history.back();
+    await waitFor(() => expect(selected()).toBe('Policies'));
+  });
+
+  it('does not call a rule that only marks traffic a block', async () => {
+    router.configs.firewall!.mark = { '.name': 'mark', '.type': 'rule', '.anonymous': true, '.index': 99, name: 'Marked', src: 'lan', dest: '*', proto: 'all', target: 'MARK', set_mark: '1' } as never;
+    await openTab('Traffic Rules');
+    const row = (await screen.findByText('Marked')).closest('tr')!;
+    expect(row.textContent).toContain('Mark');
+    expect(row.textContent).not.toContain('Block');
+  });
+
+  it('puts a new block ahead of the shares, and says what that means', async () => {
+    router.configs.firewall!.netui_share_all_1 = { '.name': 'netui_share_all_1', '.type': 'rule', '.anonymous': false, '.index': 90, name: 'LAN can reach everything on LAN', src: 'lan', dest: 'lan', proto: 'all', target: 'ACCEPT' } as never;
+    await openTab('Traffic Rules');
+    fireEvent.click(await screen.findByRole('button', { name: 'Add Traffic Rule' }));
+    const drawer = await screen.findByRole('complementary', { name: 'Add Traffic Rule' });
+    type(drawer, 'Name', 'No laptop');
+    pick(drawer, 'Destination', 'devices');
+    expect(drawer.textContent).toContain('Blocks IPv4 only');
+    fireEvent.click(within(drawer).getByRole('checkbox', { name: /laptop/ }));
+    fireEvent.click(within(drawer).getByRole('button', { name: 'Add' }));
+    const text = (await review()).textContent!;
+    expect(text).toContain('Blocks win over shares');
+    expect(text).toContain('Share "LAN can reach everything on LAN" now comes after the block');
+    await applyReviewed();
+    const order = ofType('rule').sort((a, b) => a['.index'] - b['.index']).map((r) => r.name);
+    expect(order.slice(-2)).toEqual(['netui: rule No laptop', 'LAN can reach everything on LAN']);
+  });
+
+  it('shows no address mark for the router itself, nor while devices are still being read', async () => {
+    const fw = router.configs.firewall!;
+    fw.pf_phone = { '.name': 'pf_phone', '.type': 'redirect', '.anonymous': true, '.index': 99, name: 'ToPhone', src: 'wan', src_dport: '3074', dest: 'lan', dest_ip: '10.231.1.192', dest_port: '3074', proto: 'udp', target: 'DNAT' } as never;
+    renderApp('#/settings/security/forwards');
+    const seen = new Set<string>();
+    await waitFor(() => {
+      const t = screen.queryByText('ToPhone')?.closest('tr')?.textContent;
+      if (t) seen.add(t);
+      expect(t).toContain('Not fixed');
+    }, { interval: 1 });
+    expect([...seen].some((t) => t.includes('No device'))).toBe(false);
+  });
 });

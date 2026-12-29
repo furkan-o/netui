@@ -1,5 +1,5 @@
 import { lazy, Suspense } from 'preact/compat';
-import { useEffect, useMemo, useState } from 'preact/hooks';
+import { useMemo, useState } from 'preact/hooks';
 import { useLocation, useParams } from 'wouter-preact';
 import type { UciConfig } from '../../api/types';
 import { useUci } from '../../api/queries';
@@ -363,18 +363,10 @@ export function FirewallPage() {
       : TABS.some((t) => t.value === params.tab)
         ? (params.tab as Tab)
         : undefined;
-  const [tab, setTab] = useState<Tab>(linked ?? 'policies');
-  // Each tab is a page of its own, with its own address (a link, Back, the same line clicked twice).
+  // The address is the tab: a link, Back and a line of the internet list all just change it.
+  const tab = linked ?? 'policies';
   const [, navigate] = useLocation();
-  const go = (t: Tab) => {
-    setTab(t);
-    navigate(`/settings/security/${t}`);
-  };
-  // A link to another tab while this page is open (a rule's owner, search, a line of
-  // the internet list): also when only the part after the tab changed.
-  useEffect(() => {
-    if (linked) setTab(linked);
-  }, [linked, params.focus]);
+  const go = (t: Tab) => navigate(`/settings/security/${t}`);
   // (The router already decoded the segment once; a stray "%" must not take the page down.)
   let focus: string | undefined;
   try {

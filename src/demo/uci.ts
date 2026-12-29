@@ -94,7 +94,7 @@ export class UciStore {
     const s = this.stage(config);
     if (name && s.values[name]) throw new Status(UbusStatus.INVALID_ARGUMENT);
     const id = name ?? `cfg${(this.serial++).toString(16).padStart(4, '0')}${type.length.toString(16).padStart(2, '0')}`;
-    s.values[id] = { '.anonymous': !name, '.index': Object.keys(s.values).length, '.name': id, '.type': type };
+    s.values[id] = { '.anonymous': !name, '.index': Math.max(-1, ...Object.values(s.values).map((x) => x['.index'])) + 1, '.name': id, '.type': type };
     s.changes.push(name ? ['set', id, type] : ['add', id, type]);
     this.write(s, s.values[id]!, values);
     return id;
