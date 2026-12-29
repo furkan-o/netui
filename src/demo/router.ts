@@ -1683,7 +1683,7 @@ function scan(band: Band) {
   const template = (five ? scan5 : scan2).results[0]!;
   const names = five
     ? ['Neighbor-5G', 'Apartment 3B', 'flat12', 'HomeNet-5G', 'Hidden', 'Printer-Direct']
-    : ['Neighbor', 'Apartment 3B', 'flat12', 'HomeNet', 'Hidden', 'Kitchen-Guest', 'Smart-Setup', 'Corner Cafe'];
+    : ['Neighbor', 'Apartment 3B', 'flat12', 'HomeNet', 'Hidden', 'Kitchen-Guest', 'Smart-Setup', 'Corner Cafe', 'Home'];
   const channels = five ? [36, 44, 52, 100, 149, 157] : [1, 1, 6, 6, 11, 11, 3, 11];
   return {
     results: names.map((name, i) => {
@@ -1698,7 +1698,8 @@ function scan(band: Band) {
         mhz: five ? 5000 + channel * 5 : 2407 + channel * 5,
         mode: 'Master',
         signal: -48 - Math.round(hash(i * 13 + (five ? 101 : 7)) * 40),
-        encryption: i === 7 ? { enabled: false } : r.encryption,
+        // The cafe is open; so is a copy of this router's own "Home", for Insights' look-alike check.
+        encryption: i === 7 || name === 'Home' ? { enabled: false } : r.encryption,
         ...(r.ht_operation ? { ht_operation: { ...r.ht_operation, primary_channel: channel } } : {}),
         ...(r.vht_operation ? { vht_operation: { ...r.vht_operation, center_freq_1: five ? channel + 6 : channel } } : {}),
       };
