@@ -56,10 +56,13 @@ describe('Sharing', () => {
     expect(answer.textContent).toContain('laptop cannot connect to kitchen-speaker: the LAN network is kept apart from the IoT network.');
 
     fireEvent.click(within(answer).getByRole('button', { name: 'Let laptop cast and stream' }));
-    const builder = screen.getByRole('heading', { name: 'Share Something' }).parentElement!;
-    expect(builder.textContent).toContain('laptop can cast and stream to kitchen-speaker.');
-    expect(builder.textContent).toMatch(/keeps the address 192\.168\.10\.104/);
-    fireEvent.click(within(builder).getByRole('button', { name: 'Share' }));
+    // The preview takes the answer's place: same card, nothing to scroll to.
+    const preview = within(check).getByRole('status');
+    expect(preview.textContent).toContain('Preview: laptop can cast and stream to kitchen-speaker.');
+    expect(preview.textContent).toContain('Keeps 192.168.10.104');
+    expect(preview.textContent).toMatch(/keeps the address 192\.168\.10\.104/);
+    expect(screen.queryByRole('heading', { name: 'Share Something' })).toBeNull();
+    fireEvent.click(within(preview).getByRole('button', { name: 'Share' }));
     await applyReviewed();
 
     expect(rules()).toContainEqual(
@@ -123,29 +126,71 @@ describe('Sharing', () => {
     expect(within(answer).queryByRole('button', { name: /cast and stream/ })).toBeNull();
   });
 
-  it('says when something is already possible', async () => {
+  it('offers no share for two on the same network', async () => {
     await openSharing();
-    const builder = screen.getByRole('heading', { name: 'Share Something' }).parentElement!;
-    await waitFor(() => expect(within(builder).getAllByRole('option', { name: 'kitchen-speaker' }).length).toBeGreaterThan(0));
-    pick(builder, 'Who', `dev:${LAPTOP}`);
-    pick(builder, 'What', 'net:lan');
-    expect(within(builder).getByRole('status').textContent).toMatch(/same network/);
-    expect(within(builder).getByRole('button', { name: 'Share' })).toHaveProperty('disabled', true);
+    const check = screen.getByRole('heading', { name: 'Can this reach that?' }).closest('section')!;
+    await waitFor(() => expect(within(check).getAllByRole('option', { name: 'kitchen-speaker' }).length).toBeGreaterThan(0));
+    pick(check, 'From', `dev:${LAPTOP}`);
+    pick(check, 'To', 'net:lan');
+    const answer = within(check).getByRole('status');
+    expect(answer.textContent).toMatch(/same network/);
+    expect(within(answer).queryByRole('button', { name: /^Let / })).toBeNull();
+  });
+
+  it('cancels a preview back to the answer', async () => {
+    await openSharing();
+    const check = screen.getByRole('heading', { name: 'Can this reach that?' }).closest('section')!;
+    await waitFor(() => expect(within(check).getAllByRole('option', { name: 'kitchen-speaker' }).length).toBeGreaterThan(0));
+    pick(check, 'From', `dev:${LAPTOP}`);
+    pick(check, 'To', `dev:${SPEAKER}`);
+    fireEvent.click(within(check).getByRole('button', { name: 'Let laptop print and scan' }));
+    expect(within(check).getByRole('status').textContent).toContain('Preview: laptop can print and scan on kitchen-speaker.');
+    fireEvent.click(within(check).getByRole('button', { name: 'Cancel' }));
+    expect(within(check).getByRole('status').textContent).not.toContain('Preview');
+    // Picking another pair drops a preview too.
+    fireEvent.click(within(check).getByRole('button', { name: 'Let laptop print and scan' }));
+    pick(check, 'To', 'net:iot');
+    expect(within(check).getByRole('status').textContent).not.toContain('Preview');
   });
 
   it('keeps the discovery relay in step when it is installed', async () => {
     seedPackages(router, '', { discovery: true });
     await openSharing();
-    const builder = screen.getByRole('heading', { name: 'Share Something' }).parentElement!;
-    await waitFor(() => expect(within(builder).getAllByRole('option', { name: 'kitchen-speaker' }).length).toBeGreaterThan(0));
-    pick(builder, 'Who', 'net:lan');
-    pick(builder, 'Can', 'print');
-    pick(builder, 'What', `dev:${SPEAKER}`);
-    await waitFor(() => expect(builder.textContent).toMatch(/discovery relay passes the names of such devices/));
-    fireEvent.click(within(builder).getByRole('button', { name: 'Share' }));
+    const check = screen.getByRole('heading', { name: 'Can this reach that?' }).closest('section')!;
+    await waitFor(() => expect(within(check).getAllByRole('option', { name: 'kitchen-speaker' }).length).toBeGreaterThan(0));
+    pick(check, 'From', 'net:lan');
+    pick(check, 'To', `dev:${SPEAKER}`);
+    fireEvent.click(within(check).getByRole('button', { name: 'Let LAN print and scan' }));
+    const preview = within(check).getByRole('status');
+    await waitFor(() => expect(preview.textContent).toMatch(/discovery relay passes the names of such devices/));
+    expect(preview.textContent).toContain('Apps find it');
+    expect(preview.textContent).not.toContain('needs the relay');
+    fireEvent.click(within(preview).getByRole('button', { name: 'Share' }));
     await applyReviewed();
     expect(router.configs.firewall!.netui_discovery).toMatchObject({ '.type': 'netui_discovery', network: ['iot', 'lan'] });
     expect(router.configs.firewall!.netui_mdns_iot).toMatchObject({ src: 'iot', dest_port: '5353' });
+  });
+
+  it('shows a share from the list in the check above', async () => {
+    router.configs.firewall!.netui_share_print_1 = {
+      '.name': 'netui_share_print_1',
+      '.type': 'rule',
+      '.anonymous': false,
+      '.index': 99,
+      name: 'IoT can print and scan on laptop',
+      src: 'iot',
+      dest: 'lan',
+      dest_ip: ['10.231.1.128'],
+      proto: 'tcp',
+      dest_port: ['80', '443', '515', '631', '9100'],
+      target: 'ACCEPT',
+    } as never;
+    await openSharing();
+    fireEvent.click(await screen.findByRole('button', { name: 'Show IoT can print and scan on laptop above' }));
+    const check = screen.getByRole('heading', { name: 'Can this reach that?' }).closest('section')!;
+    expect((within(check).getByLabelText('From') as HTMLSelectElement).value).toBe('net:iot');
+    expect((within(check).getByLabelText('To') as HTMLSelectElement).value).toBe(`dev:${LAPTOP}`);
+    expect(within(check).getByRole('status').textContent).toMatch(/Partly|Only/);
   });
 
   it('offers to bring the relay up to date for shares made before it was installed', async () => {

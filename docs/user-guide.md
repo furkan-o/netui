@@ -431,16 +431,17 @@ change under **Change History**.
 
 **Sharing** lets one network (or one device) use something on another
 without opening everything: *Guests can cast and stream to Living room TV*,
-*IoT can print and scan on Office printer*. Pick who, what they can do
-(cast and stream, print and scan, open shared folders, or everything) and
-which device or network; netui writes one firewall rule and says it back as a
-sentence. A share works one way: the other side can answer, but cannot start
-anything itself. Casting needs many kinds of connection, so that share opens
-all of them to the one device. A device that is shared gets a fixed address so
-the rule keeps pointing at it. **Can this reach that?** at the top answers the
-question for any two devices or networks, with the reasons, and offers a share
-where the answer is no. It reads the firewall's settings; it is not a live
-test.
+*IoT can print and scan on Office printer*. Pick two devices or networks
+under **Can this reach that?**: the arrow between them gives the answer (with
+the reasons under **Why**). Where the answer is no or partly, choose what to
+allow (cast and stream, print and scan, open shared folders, or everything);
+the arrow shows the share before you make it, with what it opens and what it
+does not, and **Share** writes one firewall rule. A share works one way: the
+other side can answer, but cannot start anything itself. Casting needs many
+kinds of connection, so that share opens all of them to the one device. A
+device that is shared gets a fixed address so the rule keeps pointing at it.
+**Shared Now** lists every share; click one to see it in the check above. The
+answer reads the firewall's settings; it is not a live test.
 
 Apps find TVs, speakers and printers by name, and those names stay on their
 own network. The **Discovery Relay** add-on (about 0.4 MB) passes them on:

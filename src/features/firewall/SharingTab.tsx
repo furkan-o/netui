@@ -1,3 +1,4 @@
+import type { ComponentChildren } from 'preact';
 import { useMemo, useState } from 'preact/hooks';
 import { usePackages } from '../../api/packages';
 import type { UciConfig } from '../../api/types';
@@ -5,7 +6,7 @@ import { useApply } from '../../api/useApply';
 import { getSession } from '../../api/ubus';
 import { dev, net, pathBetween, type Level, type Path, type Place } from '../../model/access';
 import { useAccessContext } from '../../model/accessHooks';
-import { displayName, type Client } from '../../model/clients';
+import { displayName, frameMac, type Client } from '../../model/clients';
 import { networkLabel, type Subnet } from '../../model/network';
 import { zoneOfNetwork } from '../../model/policy';
 import {
@@ -20,12 +21,14 @@ import {
   VERB_ORDER,
   VERBS,
   type Party,
+  type Share,
   type ShareContext,
   type ShareVerb,
 } from '../../model/sharing';
 import { ClientIcon } from '../../components/ClientIcon';
-import { IconNetwork, IconTrash } from '../../components/icons';
-import { End, More, ReachLine } from '../../components/Reach';
+import { EdgeLabel, EdgeMark, type EdgeKind } from '../../components/AccessDiagram';
+import { IconChevronRight, IconNetwork, IconTrash } from '../../components/icons';
+import { Can, CanRow, End, More, ReachLine } from '../../components/Reach';
 import { AddonMissing } from '../../components/InstallAddon';
 import { Banner, Button, Card, Empty, Field } from '../../components/ui';
 import { PLAN } from './shared';
@@ -34,7 +37,12 @@ import { PLAN } from './shared';
 // by the Access Map's model) and "<who> can <verb> <what>" (model/sharing.ts),
 // with the discovery relay that lets apps find what was shared.
 
-const encode = (p: Party) => (p.kind === 'network' ? `net:${p.network}` : `dev:${p.mac ?? p.ip}`);
+/** A share's side as a picker value; a device a share names by address is found by it. */
+function encode(p: Party, clients: Client[]): string | undefined {
+  if (p.kind === 'network') return `net:${p.network}`;
+  const c = clients.find((x) => (!!p.mac && (x.mac === p.mac || frameMac(x) === p.mac)) || (!!p.ip && (x.reservation?.ip === p.ip || x.ip === p.ip)));
+  return c ? `dev:${c.mac}` : undefined;
+}
 
 function decode(v: string): Party | undefined {
   if (v.startsWith('net:')) return { kind: 'network', network: v.slice(4) };
@@ -69,14 +77,30 @@ function PartySelect({
   value,
   onChange,
   options,
+  share,
 }: {
   label: string;
   value: string;
   onChange: (v: string) => void;
   options: Group[];
+  share: ShareContext;
 }) {
+  const p = decode(value);
+  const c = p?.kind === 'device' ? share.clients.find((x) => x.mac === p.mac) : undefined;
+  const network = p && partyNetwork(p, share);
   return (
-    <Field label={label} stacked>
+    <Field
+      label={label}
+      stacked
+      hint={
+        p && (
+          <span class="flex items-center gap-1.5">
+            {c ? <ClientIcon c={c} size={13} /> : <IconNetwork size={13} />}
+            {p.kind === 'network' ? 'Every device' : network ? networkLabel(network) : ''}
+          </span>
+        )
+      }
+    >
       {(id) => (
         <select id={id} class="input" value={value} onChange={(e) => onChange(e.currentTarget.value)}>
           <option value="">Choose…</option>
@@ -139,85 +163,6 @@ function lead(p: Path, from: string, to: string, nets: { from?: string; to?: str
   }
 }
 
-function ReachCheck({
-  ctx,
-  share,
-  options,
-  onFix,
-}: {
-  ctx: ReturnType<typeof useAccessContext>['ctx'];
-  share: ShareContext;
-  options: Group[];
-  onFix: (src: Party, dest: Party, verb: ShareVerb) => void;
-}) {
-  const [from, setFrom] = useState('');
-  const [to, setTo] = useState('');
-  const src = decode(from);
-  const dest = decode(to);
-  const a = src && dest ? placeOf(src) : undefined;
-  const b = src && dest ? placeOf(dest) : undefined;
-  const path = a && b && from !== to ? pathBetween(a, b, ctx) : undefined;
-  const answer = path && verdict(path);
-  // A share adds something only where not everything is open yet.
-  const fixable = !!path && !path.held && (path.level === 'none' || (path.level === 'some' && !WHOLE.test(path.label)));
-  const netOf = (p: Party | undefined) => {
-    const n = p && partyNetwork(p, share);
-    return n ? networkLabel(n) : undefined;
-  };
-  // The plain sentence already says why a pair kept apart by its networks cannot connect.
-  const whole = !!path && path.level === 'some' && WHOLE.test(path.label);
-  const reasons = !path
-    ? []
-    : whole
-      ? // "Everything" over one kind of address: name what opens it, without the map's "part of the traffic".
-        path.why.filter((w) => w.section).map((w) => ({ ...w, text: w.text.replace(/: allows part of the traffic\.$/, '.') }))
-      : path.level === 'none' && path.decided === 'policy' && !path.held
-        ? path.why.slice(1)
-        : path.why;
-
-  const sentence = path ? lead(path, partyLabel(src!, share), partyLabel(dest!, share), { from: netOf(src), to: netOf(dest) }) : '';
-  const kind = !path ? 'none' : answer?.tone === 'ok' ? (path.level === 'same' ? 'same' : 'all') : path.level === 'some' ? 'some' : path.level === 'unknown' ? 'unknown' : 'none';
-
-  return (
-    <Card title="Can this reach that?">
-      <div class="grid gap-x-4 sm:grid-cols-2">
-        <PartySelect label="From" value={from} onChange={setFrom} options={options} />
-        <PartySelect label="To" value={to} onChange={setTo} options={options} />
-      </div>
-      {path && answer && (
-        <div role="status" class="mt-3 rounded-lg border border-line bg-subtle px-4 py-3">
-          <span class="sr-only">
-            {answer.label}. {sentence}
-          </span>
-          <ReachLine
-            from={<PartyEnd p={src!} share={share} />}
-            to={<PartyEnd p={dest!} share={share} />}
-            kind={kind}
-            label={answer.tone === 'ok' ? answer.label : path.level === 'some' ? `Only ${path.label}` : path.held ? 'Not now' : answer.label}
-          />
-          <More label="Why" class="mt-2">
-            <p>{sentence}</p>
-            {reasons.slice(0, 4).map((w) => (
-              <p key={w.text}>{w.text}</p>
-            ))}
-            <p>Read from the firewall’s settings; not a live test.</p>
-          </More>
-          {fixable && !getSession()?.readOnly && (
-            <div class="mt-3 flex flex-wrap items-center gap-2">
-              <span class="text-xs text-muted">Share:</span>
-              {VERB_ORDER.map((v) => (
-                <Button key={v} aria-label={`Let ${partyLabel(src!, share)} ${VERBS[v].phrase.replace(/ (to|on)$/, '')}`} onClick={() => onFix(src!, dest!, v)}>
-                  {VERBS[v].short}
-                </Button>
-              ))}
-            </div>
-          )}
-        </div>
-      )}
-    </Card>
-  );
-}
-
 /** A device or network as one end of a line. */
 function PartyEnd({ p, share }: { p: Party; share: ShareContext }) {
   const c = p.kind === 'device' ? share.clients.find((x) => x.mac === p.mac || (!!p.ip && (x.reservation?.ip === p.ip || x.ip === p.ip))) : undefined;
@@ -231,15 +176,30 @@ function PartyEnd({ p, share }: { p: Party; share: ShareContext }) {
   );
 }
 
-interface Draft {
-  src: string;
-  verb: ShareVerb;
-  dest: string;
+/** The arrow between the two pickers: the answer, or the share being previewed. Points down where they stack. */
+function Arrow({ kind, label, preview }: { kind: EdgeKind; label?: ComponentChildren; preview?: boolean }) {
+  const mark = (
+    <span class="grid h-7 w-2 place-items-center sm:h-2 sm:w-7">
+      <EdgeMark kind={kind} class="rotate-90 sm:rotate-0" />
+    </span>
+  );
+  return (
+    <span class="flex flex-col items-center justify-center gap-1 py-1 sm:min-w-44 sm:flex-row sm:pt-10" aria-hidden="true">
+      {mark}
+      {label && (
+        <EdgeLabel kind={kind} selected={preview}>
+          {label}
+        </EdgeLabel>
+      )}
+      <span class="flex flex-col items-center sm:flex-row">
+        {mark}
+        <IconChevronRight size={12} class="-mt-2.5 rotate-90 text-muted sm:mt-0 sm:-ml-1.5 sm:rotate-0" />
+      </span>
+    </span>
+  );
 }
 
-function Sentence({ text }: { text: string }) {
-  return <span class="font-medium">{text}</span>;
-}
+const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
 /** Whether the relay's config matches the shares: it may not after installing it, or when a device moved. */
 function sameDiscovery(a: { networks: string[]; services: string[] }, b: { networks: string[]; services: string[] }) {
@@ -262,56 +222,174 @@ export function SharingTab({
 }) {
   const apply = useApply();
   const readOnly = !!getSession()?.readOnly;
-  const { ctx: access } = useAccessContext({ fw, subnets, clients, uiZone });
+  const { ctx } = useAccessContext({ fw, subnets, clients, uiZone });
   const share = useMemo<ShareContext>(() => ({ fw, dhcp, subnets, clients }), [fw, dhcp, subnets, clients]);
   const options = useMemo(() => groups(subnets, clients, fw), [subnets, clients, fw]);
   const shares = useMemo(() => sharesOf(fw, subnets), [fw, subnets]);
   const packages = usePackages();
   // Unknown (no netui.packages, a viewer): treat as not installed, but do not offer it.
   const relay = !!packages.data?.addons.discovery?.installed;
-  const [draft, setDraft] = useState<Draft>({ src: '', verb: 'cast', dest: '' });
 
-  const src = decode(draft.src);
-  const dest = decode(draft.dest);
-  const plan = src && dest ? planShare({ verb: draft.verb, src, dest }, share, relay) : undefined;
-  const a = src && placeOf(src);
-  const b = dest && placeOf(dest);
-  const already = a && b ? pathBetween(a, b, access) : undefined;
-  const redundant = !!already && (already.level === 'all' || already.level === 'same');
+  // One question, one answer, one action: the pair, and the share being previewed on it.
+  const [from, setFromRaw] = useState('');
+  const [to, setToRaw] = useState('');
+  const [verb, setVerb] = useState<ShareVerb | null>(null);
+  const setFrom = (v: string) => (setFromRaw(v), setVerb(null));
+  const setTo = (v: string) => (setToRaw(v), setVerb(null));
 
+  const src = decode(from);
+  const dest = decode(to);
+  const a = src && dest ? placeOf(src) : undefined;
+  const b = src && dest ? placeOf(dest) : undefined;
+  const path = a && b && from !== to ? pathBetween(a, b, ctx) : undefined;
+  const answer = path && verdict(path);
+  // A share adds something only where not everything is open yet.
+  const fixable = !!path && !path.held && (path.level === 'none' || (path.level === 'some' && !WHOLE.test(path.label)));
+  const plan = verb && fixable ? planShare({ verb, src: src!, dest: dest! }, share, relay) : undefined;
+  const preview = !!plan?.ok;
+
+  const netOf = (p: Party | undefined) => {
+    const n = p && partyNetwork(p, share);
+    return n ? networkLabel(n) : undefined;
+  };
+  // The plain sentence already says why a pair kept apart by its networks cannot connect.
+  const whole = !!path && path.level === 'some' && WHOLE.test(path.label);
+  const reasons = !path
+    ? []
+    : whole
+      ? // "Everything" over one kind of address: name what opens it, without the map's "part of the traffic".
+        path.why.filter((w) => w.section).map((w) => ({ ...w, text: w.text.replace(/: allows part of the traffic\.$/, '.') }))
+      : path.level === 'none' && path.decided === 'policy' && !path.held
+        ? path.why.slice(1)
+        : path.why;
+  const sentence = path ? lead(path, partyLabel(src!, share), partyLabel(dest!, share), { from: netOf(src), to: netOf(dest) }) : '';
+  const kind: EdgeKind = !path
+    ? 'same'
+    : answer?.tone === 'ok'
+      ? path.level === 'same'
+        ? 'same'
+        : 'all'
+      : path.level === 'some'
+        ? 'some'
+        : path.level === 'unknown'
+          ? 'unknown'
+          : 'none';
+  const arrowLabel = !path || !answer ? undefined : answer.tone === 'ok' ? answer.label : path.level === 'some' ? `Only ${path.label}` : path.held ? 'Not now' : answer.label;
+
+  const srcClient = src?.kind === 'device' ? clients.find((c) => c.mac === src.mac) : undefined;
+  const srcNet = src && partyNetwork(src, share);
+  const pinsAddress = !!plan?.ok && plan.ops.some((o) => o.config === 'dhcp');
+  const destClient = dest?.kind === 'device' ? clients.find((c) => c.mac === dest.mac) : undefined;
+
+  const doShare = () => {
+    if (!plan?.ok) return;
+    void apply.start(plan.ops, { ...PLAN, summary: [`${plan.sentence}.`, ...plan.notes], onConfirmed: () => setVerb(null) });
+  };
+
+  // Shared now: a row loads its pair into the card above.
   const wanted = useMemo(() => discoveryFor(shares, share), [shares, share]);
   const outOfStep = relay && !sameDiscovery(discoveryOf(fw), wanted);
   const needsRelay = shares.some((s) => s.enabled);
-
-  const add = () => {
-    if (!plan?.ok) return;
-    void apply.start(plan.ops, { ...PLAN, summary: [`${plan.sentence}.`, ...plan.notes], onConfirmed: () => setDraft((d) => ({ ...d, src: '', dest: '' })) });
+  const known = useMemo(() => new Set(options.flatMap((g) => [`net:${g.network}`, ...g.devices.map((c) => `dev:${c.mac}`)])), [options]);
+  const show = (s: Share) => {
+    setFromRaw(encode(s.src, clients)!);
+    setToRaw(encode(s.dest, clients)!);
+    setVerb(null);
+    document.getElementById('reach-check')?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
   };
 
   return (
     <div class="space-y-4">
-      <ReachCheck
-        ctx={access}
-        share={share}
-        options={options}
-        onFix={(s, d, verb) => {
-          setDraft({ src: encode(s), verb, dest: encode(d) });
-          document.getElementById('share-builder')?.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
-        }}
-      />
+      <div id="reach-check">
+        <Card title="Can this reach that?">
+          <div class="grid items-start gap-x-3 sm:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]">
+            <PartySelect label="From" value={from} onChange={setFrom} options={options} share={share} />
+            <Arrow
+              kind={preview ? (verb === 'cast' || verb === 'all' ? 'all' : 'some') : kind}
+              label={preview ? `${VERBS[verb!].short} · new` : arrowLabel}
+              preview={preview}
+            />
+            <PartySelect label="To" value={to} onChange={setTo} options={options} share={share} />
+          </div>
 
-      <Card title="Sharing Between Networks" flush>
-        <div class="px-5 pt-4">
-          <p class="text-muted">Let one device or network use something on another, and nothing more.</p>
-          <More class="mt-1">
-            <p>
-              Networks keep to themselves unless their policies say otherwise. A share works one way: the other side can answer,
-              but cannot start anything itself.
-            </p>
-          </More>
-        </div>
+          {path && answer && (
+            <div role="status" class="mt-2 space-y-3 border-t border-line pt-3">
+              <span class="sr-only">
+                {answer.label}. {sentence}
+              </span>
+
+              {!verb ? (
+                <>
+                  {fixable && !readOnly && (
+                    <div class="flex flex-wrap items-center gap-2">
+                      <span class="text-xs text-muted">Let it:</span>
+                      {VERB_ORDER.map((v) => (
+                        <Button
+                          key={v}
+                          aria-label={`Let ${partyLabel(src!, share)} ${VERBS[v].phrase.replace(/ (to|on)$/, '')}`}
+                          onClick={() => setVerb(v)}
+                        >
+                          {VERBS[v].short}
+                        </Button>
+                      ))}
+                    </div>
+                  )}
+                  <More label="Why">
+                    <p>{sentence}</p>
+                    {reasons.slice(0, 4).map((w) => (
+                      <p key={w.text}>{w.text}</p>
+                    ))}
+                    <p>Read from the firewall’s settings; not a live test.</p>
+                  </More>
+                </>
+              ) : !plan?.ok ? (
+                <Banner tone="warn" actions={<Button onClick={() => setVerb(null)}>Back</Button>}>
+                  {plan?.error}
+                </Banner>
+              ) : (
+                <>
+                  <span class="sr-only">Preview: {plan.sentence}.</span>
+                  <CanRow>
+                    <Can ok>{cap(VERBS[verb].noun)}</Can>
+                    {verb !== 'all' && <Can ok={false}>Anything else</Can>}
+                    <Can ok={relay || verb === 'all' ? true : 'partly'} title={relay ? undefined : 'Takes the Discovery Relay add-on'}>
+                      {relay || verb === 'all' ? 'Apps find it' : 'Apps find it: needs the relay'}
+                    </Can>
+                    {pinsAddress && destClient && <Can ok>Keeps {destClient.ip}</Can>}
+                    {srcClient?.randomMac && (
+                      <Can ok="partly" title="This device’s private WiFi address can change; the share follows that address">
+                        Private WiFi address
+                      </Can>
+                    )}
+                  </CanRow>
+                  <More>
+                    <p>{VERBS[verb].hint}</p>
+                    {plan.notes.map((n) => (
+                      <p key={n}>{n}</p>
+                    ))}
+                    <p>A share works one way: the other side can answer, but cannot start anything itself.</p>
+                  </More>
+                  <div class="flex flex-wrap items-center justify-end gap-2">
+                    {srcClient?.randomMac && srcNet && (
+                      <Button class="mr-auto" onClick={() => setFromRaw(`net:${srcNet}`)}>
+                        Share With All of {networkLabel(srcNet)}
+                      </Button>
+                    )}
+                    <Button onClick={() => setVerb(null)}>Cancel</Button>
+                    <Button variant="primary" onClick={doShare} disabled={apply.busy}>
+                      Share
+                    </Button>
+                  </div>
+                </>
+              )}
+            </div>
+          )}
+        </Card>
+      </div>
+
+      <Card title="Shared Now" flush>
         {packages.data && !relay && needsRelay && !readOnly && (
-          <div class="px-5 pt-3">
+          <div class="px-5 pt-4">
             <AddonMissing addon="discovery">
               Shared, but apps will not find it by name yet: that takes the Discovery Relay add-on.
             </AddonMissing>
@@ -325,7 +403,7 @@ export function SharingTab({
           </div>
         )}
         {outOfStep && (
-          <div class="px-5 pt-3">
+          <div class="px-5 pt-4">
             <Banner
               role="status"
               actions={
@@ -343,102 +421,49 @@ export function SharingTab({
           </div>
         )}
         {shares.length === 0 ? (
-          <Empty>Nothing is shared yet.</Empty>
+          <Empty>Nothing is shared yet. Pick two devices or networks above.</Empty>
         ) : (
           <ul class="mt-3 divide-y divide-line border-t border-line">
-            {shares.map((s) => (
-              <li key={s.section} class="flex min-h-12 flex-wrap items-center gap-3 px-5 py-2">
-                <span class="sr-only">{`${partyLabel(s.src, share)} can ${VERBS[s.verb].phrase} ${partyLabel(s.dest, share)}`}</span>
+            {shares.map((s) => {
+              const text = `${partyLabel(s.src, share)} can ${VERBS[s.verb].phrase} ${partyLabel(s.dest, share)}`;
+              const f = encode(s.src, clients);
+              const t = encode(s.dest, clients);
+              const line = (
                 <ReachLine
-                  class="min-w-0 flex-1"
                   from={<PartyEnd p={s.src} share={share} />}
                   to={<PartyEnd p={s.dest} share={share} />}
                   kind={s.enabled ? (s.verb === 'all' || s.verb === 'cast' ? 'all' : 'some') : 'none'}
                   label={s.enabled ? VERBS[s.verb].short : 'Off'}
                 />
-                {!readOnly && (
-                  <Button
-                    aria-label={`Stop sharing: ${s.name}`}
-                    onClick={() => void apply.start(removeShareOps(s, share, relay), PLAN)}
-                    disabled={apply.busy}
-                  >
-                    <IconTrash size={14} /> Stop Sharing
-                  </Button>
-                )}
-              </li>
-            ))}
+              );
+              return (
+                <li key={s.section} class="flex min-h-12 flex-wrap items-center gap-3 px-5 py-2">
+                  <span class="sr-only">{text}</span>
+                  {f && t && known.has(f) && known.has(t) ? (
+                    <button
+                      type="button"
+                      class="-mx-2 min-w-0 flex-1 rounded-md px-2 py-1 text-left hover:bg-subtle"
+                      aria-label={`Show ${text} above`}
+                      onClick={() => show(s)}
+                    >
+                      {line}
+                    </button>
+                  ) : (
+                    <span class="min-w-0 flex-1">{line}</span>
+                  )}
+                  {!readOnly && (
+                    <Button
+                      aria-label={`Stop sharing: ${s.name}`}
+                      onClick={() => void apply.start(removeShareOps(s, share, relay), PLAN)}
+                      disabled={apply.busy}
+                    >
+                      <IconTrash size={14} /> Stop Sharing
+                    </Button>
+                  )}
+                </li>
+              );
+            })}
           </ul>
-        )}
-
-        {!readOnly && (
-          <div id="share-builder" class="border-t border-line px-5 pt-3 pb-5">
-            <h3 class="text-sm font-semibold">Share Something</h3>
-            <div class="grid items-end gap-x-3 sm:grid-cols-[1fr_auto_1fr]">
-              <PartySelect label="Who" value={draft.src} onChange={(v) => setDraft({ ...draft, src: v })} options={options} />
-              <Field label="Can" stacked>
-                {(id) => (
-                  <select
-                    id={id}
-                    class="input"
-                    value={draft.verb}
-                    onChange={(e) => setDraft({ ...draft, verb: e.currentTarget.value as ShareVerb })}
-                  >
-                    {VERB_ORDER.map((v) => (
-                      <option key={v} value={v}>
-                        {VERBS[v].phrase}
-                      </option>
-                    ))}
-                  </select>
-                )}
-              </Field>
-              <PartySelect label="What" value={draft.dest} onChange={(v) => setDraft({ ...draft, dest: v })} options={options} />
-            </div>
-            <More label={`What “${VERBS[draft.verb].short}” opens`}>
-              <p>{VERBS[draft.verb].hint}</p>
-            </More>
-
-            {plan && (
-              <div class="mt-3 space-y-2">
-                {!plan.ok ? (
-                  <Banner tone="warn" role="status">
-                    {plan.error}
-                  </Banner>
-                ) : redundant ? (
-                  <Banner tone="ok" role="status">
-                    Already possible. {already.why[0]?.text}
-                  </Banner>
-                ) : (
-                  <>
-                    <p>
-                      <Sentence text={plan.sentence} />.
-                    </p>
-                    {src?.kind === 'device' && clients.find((c) => c.mac === src.mac)?.randomMac && partyNetwork(src, share) && (
-                      <Banner
-                        tone="warn"
-                        role="status"
-                        actions={<Button onClick={() => setDraft({ ...draft, src: `net:${partyNetwork(src, share)}` })}>Share With Its Whole Network</Button>}
-                      >
-                        This device uses a private WiFi address that can change, and the share follows that address. Sharing with
-                        its whole network keeps working.
-                      </Banner>
-                    )}
-                    {plan.notes.length > 0 && (
-                      <ul class="list-disc space-y-1 pl-5 text-xs text-muted">
-                        {plan.notes.map((n) => (
-                          <li key={n}>{n}</li>
-                        ))}
-                      </ul>
-                    )}
-                  </>
-                )}
-              </div>
-            )}
-            <div class="mt-3 flex justify-end">
-              <Button variant="primary" onClick={add} disabled={apply.busy || !plan?.ok || redundant}>
-                Share
-              </Button>
-            </div>
-          </div>
         )}
       </Card>
     </div>
