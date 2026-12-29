@@ -73,6 +73,20 @@ OpenWrt 24.10, a router without internet access or adding access points, see
   applies it, including rules other packages add, and says what it cannot
   see. Tell it what a network is for (servers, guests, smart home, kids) and
   it checks that the firewall matches, with a fix for what does not.
+- **Guests, gadgets and cameras kept apart, in a few steps.** Split Up My
+  Network sorts your devices into groups (a guess from their names and
+  makers, yours to change), then makes a network and WiFi for each group in
+  one change and walks you through moving the devices. Your phone still
+  reaches the TV and the speaker; they cannot reach your computers.
+- **Share one thing across networks.** Pick two devices, see on an arrow
+  whether one can reach the other and why, and allow just casting, printing
+  or shared folders. Blocks always win over shares.
+- **New devices can wait for you.** Turn it on for a network and a device the
+  router has never seen gets no internet and none of your other networks
+  until you approve it.
+- **What is open to the internet, in one list.** Every device and service the
+  internet can reach, why, and where to close it: port forwards, ports a
+  device opened for itself, and rules.
 - **Pause the internet for a person.** Group devices by who uses them, then
   pause all of someone's devices with one button (for an hour, until the
   morning, or until resumed) or give them a bedtime on school nights.
@@ -102,9 +116,11 @@ OpenWrt 24.10, a router without internet access or adding access points, see
 |---|---|
 | ![Dashboard](docs/screenshots/dashboard.png) **Dashboard**: the internet in a sentence with live rates and the path to every device, router health, the last speed test, recent activity, top clients, WiFi and ports | ![Review changes](docs/screenshots/apply-review.png) **Every change is reviewed** and applied with a safety timer: if it cuts netui off, the router undoes it |
 | ![Topology](docs/screenshots/topology.png) **Topology**: internet, gateway, ports, radios, access points and the clients on each | ![Devices](docs/screenshots/devices.png) **Devices**: the gateway and adopted access points with their uplink (cable or mesh), and routers ready to adopt |
+| ![Split Up My Network](docs/screenshots/split-network.png) **Split Up My Network**: guests, gadgets and cameras on networks of their own, set up in one change | ![Sharing](docs/screenshots/sharing.png) **Sharing**: whether one device can reach another, and allowing just what it needs |
+| ![New devices](docs/screenshots/new-devices.png) **New devices wait for approval**: no internet and no other networks until you say so | ![Open to the Internet](docs/screenshots/open-to-internet.png) **Open to the Internet**: everything the internet can reach, why, and where to close it |
 | ![Access Map](docs/screenshots/access-map.png) **Access Map**: who can reach a network or device and what it can reach, port forwards and exceptions included, checked against what the network is for | ![Ports](docs/screenshots/ports.png) **Ports**: which network every port carries, on the gateway and each access point |
 | ![An access point's panel](docs/screenshots/access-point.png) **An access point's panel**: its firmware, add-ons, radios (channel and power per access point) and WiFi clients | ![WiFi settings](docs/screenshots/wifi.png) **WiFi**: SSIDs, radios with live utilization and noise, wireless mesh, client steering |
-| ![Client details](docs/screenshots/client-connections.png) **Client devices**: live activity, usage and open connections per client | ![Insights](docs/screenshots/insights.png) **Insights**: channel utilization, nearby networks per channel and a channel suggestion |
+| ![Client details](docs/screenshots/client-connections.png) **Client devices**: live activity, usage and open connections per client | ![Insights](docs/screenshots/insights.png) **Insights**: channel utilization, nearby networks per channel, a channel suggestion, and a warning when another radio uses the name of your WiFi |
 | ![Usage history](docs/screenshots/usage.png) **Usage history**: download and upload per device and per application, by month | ![Internet](docs/screenshots/internet.png) **Internet**: the WAN with a warning when the provider shares its address (carrier-grade NAT), a second connection for failover, speed tests |
 | ![VPN](docs/screenshots/vpn.png) **VPN**: a WireGuard server and its clients, Tailscale, and a VPN service with a kill switch and sites that skip it | ![Ad blocking](docs/screenshots/ad-blocking.png) **Ad blocking and content filtering** for every device on the network |
 | ![Diagnostics](docs/screenshots/diagnostics.png) **Diagnostics**: a one-click connection check that says what to fix, plus ping, traceroute and DNS lookup from the router | ![System](docs/screenshots/system.png) **System**: firmware updates built with your add-ons, backup and restore |

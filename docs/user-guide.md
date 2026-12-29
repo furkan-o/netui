@@ -403,6 +403,8 @@ your WiFi keeps it as long as it does not forget the network.
 
 **Settings → Firewall & Security.**
 
+![Split Up My Network: which group each device goes to](screenshots/split-network.png)
+
 **Split Up My Network** (on the **Networks** page, and suggested on the
 Dashboard when gadgets share a network with your computers) does the whole job
 in four steps. Pick groups:
@@ -442,6 +444,8 @@ sees it on its new network. Until a device moves it keeps working where it
 was. To go back, undo the
 change under **Change History**.
 
+![Sharing: an IoT network may print, and nothing else](screenshots/sharing.png)
+
 **Sharing** lets one network (or one device) use something on another
 without opening everything: *Guests can cast and stream to Living room TV*,
 *IoT can print and scan on Office printer*. Pick two devices or networks
@@ -467,6 +471,8 @@ and computers use. A few TVs and streaming boxes are found another way that
 the relay does not pass: type the device's address in the app if it does not
 show up.
 
+![A new device waiting for approval](screenshots/new-devices.png)
+
 **New Devices** makes a device the router has never seen wait until you say
 so. Switch it on for a network (your main one, say; leave it off where guests
 come and go): everything connected at that moment is approved, so nothing
@@ -486,6 +492,8 @@ changes its private WiFi address counts as new; some repeaters hide the
 devices behind them, and those are never held; and a device can copy the
 hardware address of an approved one. This is a gate, not a lock: the WiFi
 password stays the lock.
+
+![Everything the internet can reach, and where to close it](screenshots/open-to-internet.png)
 
 **Open to the Internet** (the tab next to the Access Map) lists everything on
 any of your networks that the internet can start a connection to: the router's
