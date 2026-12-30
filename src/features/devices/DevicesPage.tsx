@@ -1,5 +1,6 @@
 import { lazy, Suspense } from 'preact/compat';
 import { useEffect, useMemo, useState } from 'preact/hooks';
+import { getSession } from '../../api/ubus';
 import { useLocation, useParams } from 'wouter-preact';
 import { useQueryClient } from '@tanstack/react-query';
 import { discoverDevices, syncDevices } from '../../api/devices';
@@ -118,9 +119,11 @@ function PendingCard({ pending, onAdopt }: { pending: ReturnType<typeof usePendi
             {(pending.isFetching || unchecked > 0 || rescanning) && <Spinner />}
             {unchecked > 0 ? `Checking the LAN: ${unchecked} devices to go` : 'Scanning the LAN every 15 s'}
           </span>
-          <Button disabled={rescanning} onClick={() => void rescan()}>
-            Scan Again
-          </Button>
+          {!getSession()?.readOnly && (
+            <Button disabled={rescanning} onClick={() => void rescan()}>
+              Scan Again
+            </Button>
+          )}
         </span>
       }
     >
@@ -153,9 +156,11 @@ function PendingCard({ pending, onAdopt }: { pending: ReturnType<typeof usePendi
                   <td class="text-right">
                     <span class="inline-flex items-center gap-2">
                       {p.adopted && <Pill tone="warn">Managed by another gateway</Pill>}
-                      <Button variant={p.adopted ? 'secondary' : 'primary'} onClick={() => onAdopt(p)}>
-                        Adopt
-                      </Button>
+                      {!getSession()?.readOnly && (
+                        <Button variant={p.adopted ? 'secondary' : 'primary'} onClick={() => onAdopt(p)}>
+                          Adopt
+                        </Button>
+                      )}
                     </span>
                   </td>
                 </tr>

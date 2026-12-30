@@ -209,9 +209,11 @@ export function UpnpCard({ cfg }: { cfg: UciConfig }) {
                       <td class="text-muted">{r.descr || '—'}</td>
                       <td class="text-muted">{expires(r.expires)}</td>
                       <td class="text-right">
-                        <Button variant="ghost" aria-label={`Remove mapping ${r.proto} ${r.extport}`} onClick={() => setRemove(r)}>
-                          <IconTrash size={14} />
-                        </Button>
+                        {!getSession()?.readOnly && (
+                          <Button variant="ghost" aria-label={`Remove mapping ${r.proto} ${r.extport}`} onClick={() => setRemove(r)}>
+                            <IconTrash size={14} />
+                          </Button>
+                        )}
                       </td>
                     </tr>
                   ))}

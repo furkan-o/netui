@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'preact/hooks';
+import { getSession } from '../../api/ubus';
 import { useQueryClient } from '@tanstack/react-query';
 import type { UciConfig } from '../../api/types';
 import { useApply } from '../../api/useApply';
@@ -127,7 +128,7 @@ export function TailscaleCard({
         </span>
       }
       actions={
-        ts.state === 'running' || ts.state === 'stopped' ? (
+        !getSession()?.readOnly && (ts.state === 'running' || ts.state === 'stopped') ? (
           <>
             {ts.state === 'running' ? (
               <Button onClick={() => void run(tailscaleDown)} disabled={busy}>
@@ -226,7 +227,7 @@ export function TailscaleCard({
               />
             </details>
           )}
-          {ts.state === 'running' && (
+          {ts.state === 'running' && !getSession()?.readOnly && (
             <>
               <ToggleRow
                 label="Share my home network"

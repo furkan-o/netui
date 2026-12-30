@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'preact/hooks';
 import { useQueryClient } from '@tanstack/react-query';
 import { internetKeys, usePortalStatus, useUci } from '../../api/queries';
-import { call } from '../../api/ubus';
+import { call, getSession } from '../../api/ubus';
 import { useApply } from '../../api/useApply';
 import type { PortalClient } from '../../api/types';
 import { displayName } from '../../model/clients';
@@ -73,9 +73,11 @@ function Guests({ clients }: { clients: PortalClient[] }) {
                     {signedIn ? `↓ ${formatBytes((g.download ?? 0) * 1024)} ↑ ${formatBytes((g.upload ?? 0) * 1024)}` : '—'}
                   </td>
                   <td class="text-right">
-                    <Button disabled={busy === g.mac} onClick={() => void act(g.mac, signedIn ? 'portal_deauth' : 'portal_auth')}>
-                      {signedIn ? 'Sign Out' : 'Let In'}
-                    </Button>
+                    {!getSession()?.readOnly && (
+                      <Button disabled={busy === g.mac} onClick={() => void act(g.mac, signedIn ? 'portal_deauth' : 'portal_auth')}>
+                        {signedIn ? 'Sign Out' : 'Let In'}
+                      </Button>
+                    )}
                   </td>
                 </tr>
               );

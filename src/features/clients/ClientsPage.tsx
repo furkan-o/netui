@@ -224,7 +224,9 @@ function Reconnect({ c }: { c: Client }) {
       <p class="text-muted">
         {state.done ? 'Disconnected. The device should rejoin within a few seconds.' : 'Disconnect the device so it joins again.'}
       </p>
-      <Button onClick={() => setConfirming(true)}>Reconnect</Button>
+      <Button onClick={() => setConfirming(true)} disabled={!!getSession()?.readOnly}>
+        Reconnect
+      </Button>
       {confirming && (
         <Modal
           title={`Reconnect ${displayName(c)}?`}
@@ -280,7 +282,7 @@ function Wake({ c }: { c: Client }) {
       <p class={state.error ? 'text-bad' : 'text-muted'} role={state.error ? 'alert' : undefined}>
         {state.error ?? (state.done ? 'Wake-up sent. A sleeping device takes a moment to come online.' : 'Turn on a sleeping or switched-off device that supports Wake-on-LAN.')}
       </p>
-      <Button onClick={run} disabled={!device || state.busy}>
+      <Button onClick={run} disabled={!device || state.busy || !!getSession()?.readOnly}>
         Wake
       </Button>
     </div>

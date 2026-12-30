@@ -1,4 +1,5 @@
 import { useCallback, useMemo, useState } from 'preact/hooks';
+import { getSession } from '../../api/ubus';
 import { useQueryClient } from '@tanstack/react-query';
 import { deviceApplyDeps, deviceApplyTarget, syncDevices } from '../../api/devices';
 import { deviceKeys, useDeviceNetwork, useUci } from '../../api/queries';
@@ -124,9 +125,11 @@ export function ApPortsView({ device, sw }: { device: ManagedDevice; sw: Switch 
         <Banner
           role="status"
           actions={
-            <Button disabled={syncing} onClick={() => void carry()}>
-              {syncing && <Spinner />} Carry Them Now
-            </Button>
+            !getSession()?.readOnly ? (
+              <Button disabled={syncing} onClick={() => void carry()}>
+                {syncing && <Spinner />} Carry Them Now
+              </Button>
+            ) : undefined
           }
         >
           {device.name} does not carry all of this router's networks yet. It does after the next change, or now.

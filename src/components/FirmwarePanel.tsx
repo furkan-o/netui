@@ -1,5 +1,6 @@
 import type { ComponentChildren } from 'preact';
 import { useState } from 'preact/hooks';
+import { getSession } from '../api/ubus';
 import type { FirmwareControl } from '../api/useFirmware';
 import { PHASE_LABEL } from '../model/firmware';
 import { Modal } from './overlay';
@@ -75,16 +76,18 @@ export function FirmwarePanel({
           <div>OpenWrt {v.installed ?? '—'}</div>
           <div class="text-xs text-muted">{summary}</div>
         </div>
-        <div class="flex shrink-0 gap-2">
-          {update && !step && (
-            <Button variant="primary" disabled={busy} onClick={() => setConfirm(update)}>
-              Update
+        {!getSession()?.readOnly && (
+          <div class="flex shrink-0 gap-2">
+            {update && !step && (
+              <Button variant="primary" disabled={busy} onClick={() => setConfirm(update)}>
+                Update
+              </Button>
+            )}
+            <Button disabled={busy} onClick={() => void fw.check()}>
+              {v.checking ? <Spinner /> : 'Check for Updates'}
             </Button>
-          )}
-          <Button disabled={busy} onClick={() => void fw.check()}>
-            {v.checking ? <Spinner /> : 'Check for Updates'}
-          </Button>
-        </div>
+          </div>
+        )}
       </div>
 
       {step && (
@@ -131,7 +134,7 @@ export function FirmwarePanel({
         </Banner>
       )}
 
-      {v.newerRelease && !busy && (
+      {v.newerRelease && !busy && !getSession()?.readOnly && (
         <p class="text-xs text-muted">
           OpenWrt {v.newerRelease} is out, a major release.{' '}
           <button type="button" class="text-accent hover:underline" onClick={() => setConfirm(v.newerRelease!)}>

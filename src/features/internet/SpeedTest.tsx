@@ -1,4 +1,5 @@
 import { useState } from 'preact/hooks';
+import { getSession } from '../../api/ubus';
 import { useInterfaces, useThroughput } from '../../api/queries';
 import { findUplink } from '../../model/network';
 import { THROUGHPUT_SERIES, TimeSeriesChart } from '../../components/TimeSeriesChart';
@@ -117,15 +118,17 @@ export function SpeedTestCard({ fw, sqm }: { fw?: UciConfig; sqm?: UciConfig }) 
     <Card
       title="Speed Test"
       actions={
-        <Button variant="primary" disabled={s.running} onClick={() => void run()}>
-          {s.running ? (
-            <>
-              <Spinner /> Testing…
-            </>
-          ) : (
-            'Run Speed Test'
-          )}
-        </Button>
+        !getSession()?.readOnly ? (
+          <Button variant="primary" disabled={s.running} onClick={() => void run()}>
+            {s.running ? (
+              <>
+                <Spinner /> Testing…
+              </>
+            ) : (
+              'Run Speed Test'
+            )}
+          </Button>
+        ) : undefined
       }
     >
       <div class="space-y-4">

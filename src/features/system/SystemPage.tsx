@@ -300,9 +300,11 @@ function Restart() {
           <div>Restart router</div>
           <div class="text-xs text-muted">All networks and WiFi go down for a minute or two.</div>
         </div>
-        <Button variant="danger" onClick={() => setAsking(true)}>
-          <IconPower size={14} /> Restart
-        </Button>
+        {!getSession()?.readOnly && (
+          <Button variant="danger" onClick={() => setAsking(true)}>
+            <IconPower size={14} /> Restart
+          </Button>
+        )}
       </div>
       {error && (
         <div class="mt-3">
