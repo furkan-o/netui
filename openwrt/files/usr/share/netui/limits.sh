@@ -169,7 +169,7 @@ if (appr?.[".type"] == "netui_approval" && appr.enabled != "0" && length(list(ap
 			if (i.interface == n)
 				dev = i.l3_device ?? i.device;
 		dev ??= uci.get("network", n, "device");
-		if (dev && match(dev, /^[A-Za-z0-9_.@-]{1,15}$/))
+		if (dev && match(dev, /^[A-Za-z0-9_.@-]{1,15}$/) && index(l3, dev) < 0)
 			push(l3, dev);
 	}
 }
@@ -205,7 +205,7 @@ if (length(blocks) || length(l3)) {
 	for (let r in blocks) print(`\t\t${r}\n`);
 	print("\t}\n}\n");
 }
-' | TZ=UTC0 nft -f -
+' | TZ=UTC0 nft -f - 2>&1 | logger -t netui-firewall
 
 # The discovery relay. netui's own avahi config starts with a marker line (the
 # add-on writes one before it installs avahi, so avahi never starts listening
