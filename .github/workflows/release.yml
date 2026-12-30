@@ -91,15 +91,18 @@ jobs:
         run: |
           # Checksums of everything published, so a download can be checked.
           (cd packages && sha256sum -- * > SHA256SUMS)
+          owner="${GITHUB_REPOSITORY%%/*}"
+          repo="${GITHUB_REPOSITORY#*/}"
+          pages_url="https://${owner}.github.io/${repo}/download"
           cat > notes.md <<EOF
           ## Install
 
           On a router with internet access, download it on the router itself (OpenWrt's
           \`wget\` hangs on the links below, so the packages are mirrored on the project site):
 
-          - OpenWrt 25.x / snapshots: \`cd /tmp && wget https://msjonker.github.io/netui/download/netui.apk\`,
+          - OpenWrt 25.x / snapshots: \`cd /tmp && wget ${pages_url}/netui.apk\`,
             then \`apk update && apk add --allow-untrusted netui.apk\`
-          - OpenWrt 24.10: \`cd /tmp && wget https://msjonker.github.io/netui/download/netui.ipk\`,
+          - OpenWrt 24.10: \`cd /tmp && wget ${pages_url}/netui.ipk\`,
             then \`opkg update && opkg install netui.ipk\`
 
           Or copy the package for your OpenWrt release from below to the router, then:
