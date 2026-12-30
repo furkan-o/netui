@@ -316,7 +316,8 @@ const methods = {
 		call: function(request) {
 			const a = request.args;
 			// The username doubles as the UCI section name: letters, digits, underscore.
-			if (!match(a.username, /^[a-z0-9_]{1,32}$/) || length(a.password) < 16 || !length(a.gateway))
+			if (!match(a.username, /^[a-z0-9_]{1,32}$/) || length(a.password) < 16 || !length(a.gateway) ||
+			    (length(a.key ?? '') && !match(a.key, KEY)))
 				return { error: 'invalid arguments' };
 
 			const hash = password_hash(a.password);
@@ -325,23 +326,43 @@ const methods = {
 
 			// Only monitored until now: that changed nothing but the login and
 			// the certificate, so take those back first and save the rest as it is.
-			if (adopted()?.monitor)
+			const undid_monitor = !!adopted()?.monitor;
+			const restart_if_undone = () => {
+				if (undid_monitor)
+					system('(sleep 1; /etc/init.d/uhttpd restart) >/dev/null 2>&1 &');
+			};
+			if (undid_monitor)
 				undo_monitor(false);
 
 			// What it was before any of this (root's password included), for restore.
-			if (system('/usr/libexec/netui-agent/access-point save >/dev/null 2>&1') != 0)
+			if (system('/usr/libexec/netui-agent/access-point save >/dev/null 2>&1') != 0) {
+				restart_if_undone();
 				return { error: 'could not save the current settings' };
+			}
 
-			if (!set_login(a.username, hash, 'netui-agent'))
+			// Set root's password via a private temp file so it never appears in /proc/*/cmdline.
+			if (length(a.root_password)) {
+				mkdir('/var/run/netui-agent', 0700);
+				const pwf = `/var/run/netui-agent/pw.${time()}`;
+				writefile(pwf, '');
+				chmod(pwf, 0600);
+				const wrote = writefile(pwf, sprintf('%s\n%s\n', a.root_password, a.root_password));
+				const rc = wrote != null ? system(`(cat ${shellquote(pwf)}; sleep 1) | /bin/busybox passwd root >/dev/null 2>&1`) : -1;
+				unlink(pwf);
+				if (rc != 0) {
+					restart_if_undone();
+					return { error: 'could not set the root password' };
+				}
+			}
+
+			if (!set_login(a.username, hash, 'netui-agent')) {
+				restart_if_undone();
 				return { error: 'could not create the gateway login' };
+			}
 			// Sessions of this login from before (another gateway's, a monitoring one's).
 			drop_sessions(a.username);
 			// And the SSH key of a gateway from before: this one sends its own.
 			system(`${GATEWAY_KEY} remove >/dev/null 2>&1`);
-
-			if (length(a.root_password) &&
-			    system(`(echo ${shellquote(a.root_password)}; sleep 1; echo ${shellquote(a.root_password)}) | /bin/busybox passwd root >/dev/null 2>&1`) != 0)
-				return { error: 'could not set the root password' };
 
 			const state = { gateway: a.gateway, username: a.username, at: time() };
 			if (match(a.key ?? '', KEY))
