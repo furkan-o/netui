@@ -13,8 +13,8 @@
 import type { UciConfig, UciSection, UciValue } from '../api/types';
 import { diffSection, type UciOp, type UciPackage } from '../api/uci';
 
-/** Options whose values are never shown (WiFi keys, provider passwords, tokens). */
-export const SECRET_OPTION = /(^|_)(key|password|psk|token|secret)$/;
+/** Options whose values are never shown (WiFi keys, provider passwords, tokens, secrets). */
+export const SECRET_OPTION = /(^|_)(key[0-9]?|password[0-9]?|passphrase|passwd|pwd|psk|token|secret)$/i;
 
 export function options(s: UciSection): Record<string, UciValue> {
   const out: Record<string, UciValue> = {};

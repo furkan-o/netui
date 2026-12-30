@@ -1,4 +1,4 @@
-import { useLayoutEffect, useState } from 'preact/hooks';
+import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { useQueryClient } from '@tanstack/react-query';
 import { addonJob, packagesKey, usePackages } from '../api/packages';
 import { useUci } from '../api/queries';
@@ -39,11 +39,13 @@ export function AddonDialog({
   // same add-on and action (a retry after a failure) would read as this one.
   const [started, setStarted] = useState<{ after: number | undefined } | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+  const submittingRef = useRef(false);
   const job = status.data?.job;
   const mine = started && job?.addon === addon && job.action === action && job.started !== started.after ? job : undefined;
   const done = !!mine && !mine.running && mine.exit === 0;
   const failed = !!mine && !mine.running && mine.exit !== null && mine.exit !== 0;
-  const busy = !!started && !done && !failed && !error;
+  const busy = submitting || (!!started && !done && !failed && !error);
   const apply = useApply();
   const cleans = action === 'remove' && !mac && hasCleanup(addon);
   const network = useUci('network', cleans);
@@ -61,6 +63,9 @@ export function AddonDialog({
   }, [done]);
 
   const runJob = async () => {
+    if (submittingRef.current) return;
+    submittingRef.current = true;
+    setSubmitting(true);
     setError(null);
     try {
       const after = status.data?.job?.started;
@@ -69,6 +74,9 @@ export function AddonDialog({
       await qc.invalidateQueries({ queryKey: packagesKey(mac) });
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      submittingRef.current = false;
+      setSubmitting(false);
     }
   };
 

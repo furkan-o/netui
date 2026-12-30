@@ -159,7 +159,7 @@ export function sectionLabelFor(s: UciSection | undefined, section: string, pkg:
 /** A label after "New": lowercase first letter, unless it starts an abbreviation (IPv6, DHCP). */
 const midSentence = (label: string) => (/^[A-Z][a-z]*(\s|$)/.test(label) ? label[0]!.toLowerCase() + label.slice(1) : label);
 
-const SECRET = /(^|_)(key|password|psk|token)$/;
+const SECRET = /(^|_)(key[0-9]?|password[0-9]?|passphrase|passwd|pwd|psk|token|secret)$/i;
 const shown = (option: string | undefined, value: string | undefined) => (SECRET.test(option ?? '') ? '••••••••' : value);
 
 function Marker({ kind }: { kind: ChangeLine['kind'] }) {
