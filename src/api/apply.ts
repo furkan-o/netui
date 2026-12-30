@@ -13,7 +13,13 @@
 
 import * as uci from './uci';
 import { isHostName } from '../lib/ip';
-import { canConfirm, expireSession, getSession, MAX_SESSION_TIMEOUT_MS, saveSession, SessionExpiredError, TransportError, UbusError, UbusStatus, type Session } from './ubus';
+import { canConfirm, expireSession, getSession, MAX_SESSION_TIMEOUT_MS, RPC_TIMEOUT, RpcError, saveSession, SessionExpiredError, TransportError, UbusError, UbusStatus, type Session } from './ubus';
+
+function isRetryableApplyError(err: unknown): boolean {
+  if (err instanceof TransportError) return true;
+  if (err instanceof RpcError && err.code === RPC_TIMEOUT) return true;
+  return err instanceof UbusError && (err.status === UbusStatus.TIMEOUT || err.status === UbusStatus.CONNECTION_FAILED);
+}
 
 export interface ApplyPlan {
   /** Packages that were staged; reverted if the router rolls back. */
@@ -157,9 +163,9 @@ export async function runApply(
       expireSession();
       throw err;
     }
-    // A transport error is ambiguous: the request may have landed and taken
+    // A transport/timeout error is ambiguous: the request may have landed and taken
     // the network down with it. Carry on as if it applied; confirm will tell.
-    if (!(err instanceof TransportError)) throw err;
+    if (!isRetryableApplyError(err)) throw err;
   }
 
   onPhase({ phase: 'waiting', deadline });
@@ -178,7 +184,7 @@ export async function runApply(
       // NO_DATA: nothing pending any more, so the router already rolled back.
       if (err instanceof UbusError && err.status === UbusStatus.NO_DATA) break;
       if (err instanceof UbusError && err.status === UbusStatus.PERMISSION_DENIED) break;
-      if (!(err instanceof TransportError)) throw err;
+      if (!isRetryableApplyError(err)) throw err;
     }
     await deps.sleep(RETRY_MS);
   }
@@ -225,7 +231,7 @@ async function handOff(
       } catch (err) {
         if (err instanceof SessionExpiredError) return expiredMidApply(deadline);
         if (err instanceof UbusError && (err.status === UbusStatus.NO_DATA || err.status === UbusStatus.PERMISSION_DENIED)) break;
-        if (!(err instanceof TransportError)) throw err;
+        if (!isRetryableApplyError(err)) throw err;
       }
     }
     if (await deps.probe(address)) {
@@ -421,8 +427,12 @@ export async function completeHandoff(
       return { outcome: 'confirmed' };
     } catch (err) {
       if (err instanceof SessionExpiredError) return expiredMidApply(h.deadline);
+      if (isRetryableApplyError(err)) {
+        await deps.sleep(RETRY_MS);
+        continue;
+      }
       if (err instanceof UbusError) return { outcome: 'rolledback' };
-      if (!(err instanceof TransportError)) throw err;
+      throw err;
     }
     await deps.sleep(RETRY_MS);
   }
