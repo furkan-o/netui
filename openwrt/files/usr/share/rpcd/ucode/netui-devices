@@ -125,9 +125,13 @@ function random_secret(n) {
 
 const IPV4 = /^[0-9]{1,3}(\.[0-9]{1,3}){3}$/;
 
-// Pinned HTTPS certificates of access points, by MAC.
+// Pinned HTTPS certificates of access points, by normalized 12-hex MAC.
 const CERTS = '/etc/netui/certs';
-const pin_of = (dev) => `${CERTS}/${replace(dev.mac, /:/g, '')}.der`;
+const mac_hex = (dev) => replace(lc(dev?.mac ?? ''), /[^0-9a-f]/g, '');
+const pin_of = (dev) => {
+	const hex = mac_hex(dev);
+	return length(hex) == 12 ? `${CERTS}/${hex}.der` : null;
+};
 
 // A shell function: `bounded <seconds> <command...>` runs the command and
 // kills it after that long. uclient-fetch's -T misses a stall over HTTPS: on
@@ -494,7 +498,6 @@ const DOWNLOADS = 'https://msjonker.github.io/netui/download';
 // Updates sign in only to a device that has one of them.
 // (The MAC is what the device said at adoption: only its hex digits go into a
 // path, least of all one that is removed.)
-const mac_hex = (dev) => replace(lc(dev.mac ?? ''), /[^0-9a-f]/g, '');
 const hostkey_of = (dev) => `/etc/netui/hostkeys/${mac_hex(dev)}`;
 const update_dir = (dev) => `${UPDATES}/${mac_hex(dev)}`;
 
@@ -594,7 +597,7 @@ function public_view(dev, live, ip) {
 		// It holds a key and proves itself before the gateway sends it anything.
 		verified: !!dev.key,
 		// The gateway talks to it over HTTPS checked against its pinned certificate.
-		secure: !!dev.key && !!access(pin_of(dev)),
+		secure: !!dev.key && !!pin_of(dev) && !!access(pin_of(dev)),
 		// It has this router's SSH key: updates sign in with it, not a password.
 		ssh_key: !!dev.ssh_key && !dev.ssh_no && dev.ssh_key == known_ssh_key(dev),
 		// Or why it cannot take one: "no ssh" or "no key" (see send_ssh_key).
@@ -829,7 +832,10 @@ function refresh_pin(dev, ip) {
 	if (type(r.data?.cert) != 'string')
 		return { state: 'failed' };
 	mkdir(CERTS, 0700);
-	const pin = pin_of(dev), tmp = `${pin}.new`;
+	const pin = pin_of(dev);
+	if (!pin)
+		return { state: 'failed' };
+	const tmp = `${pin}.new`;
 	writefile(tmp, b64dec(r.data.cert) ?? '');
 	const fp = match(sh(`sha256sum ${shellquote(tmp)}`), /^[0-9a-f]{64}/)?.[0];
 	if (!fp || r.data.tag != sha256(`netui-cert:${dev.key}:${nonce}:${fp}`)) {
@@ -883,9 +889,10 @@ function open_channel(dev, ip) {
 			return { error: 'unreachable', ip, elsewhere: true };
 		if (p.state == 'pinned' || p.state == 'nohttps')
 			seen_cert(dev);
-		if (p.state == 'pinned')
-			tls = pin_of(dev);
-		else if ((p.state == 'nohttps' || (p.state == 'old' && !dev.cert_seen)) && !access(pin_of(dev))) {
+		const pin = pin_of(dev);
+		if (p.state == 'pinned' && pin)
+			tls = pin;
+		else if ((p.state == 'nohttps' || (p.state == 'old' && !dev.cert_seen)) && (!pin || !access(pin))) {
 			if (!proves(dev, ip))
 				return nothing_sent(dev, ip);
 		}
@@ -1488,10 +1495,15 @@ const methods = {
 			const info = ubus_at(a.ip, sid, 'netui.agent', 'info', {}, 6, tls);
 			if (info.status != 0)
 				return { error: 'netui-agent is not installed on that device' };
+			const mac = lc(info.data?.mac ?? '');
+			if (!match(mac, /^([0-9a-f]{2}:){5}[0-9a-f]{2}$/)) {
+				ubus_at(a.ip, sid, 'session', 'destroy', {}, 3, tls);
+				return { error: 'device reported an invalid MAC address' };
+			}
 			// One this router manages already, with netui-agent being updated on
 			// it: the job would sign in with the SSH key made for this adoption,
 			// and leave the one from before on it.
-			const before = load_registry().devices[info.data?.mac ?? ''];
+			const before = load_registry().devices[mac];
 			if (before && length(mac_hex(before)) == 12 && update_of(before)?.state == 'running') {
 				ubus_at(a.ip, sid, 'session', 'destroy', {}, 3, tls);
 				return { error: 'netui-agent is being updated on it: adopt it when that is done' };
@@ -1500,7 +1512,7 @@ const methods = {
 			const me = trim(readfile('/sys/class/net/br-lan/address') ?? '');
 			const monitor = !!a.monitor;
 			const dev = {
-				mac: info.data.mac,
+				mac,
 				name: length(a.name) ? a.name : info.data.hostname,
 				model: info.data.model,
 				board_name: info.data.board_name,
@@ -1572,7 +1584,8 @@ const methods = {
 			set_found(dev.mac, a.ip);
 			// A certificate pinned for an earlier adoption of this device is not its now,
 			// nor the SSH host keys kept for it, nor the SSH key it had then.
-			unlink(pin_of(dev));
+			if (pin_of(dev))
+				unlink(pin_of(dev));
 			if (length(mac_hex(dev)) == 12)
 				unlink(hostkey_of(dev));
 			drop_ssh_key(dev);
@@ -1605,7 +1618,8 @@ const methods = {
 			}
 			else
 				relay(dev, 'netui.agent', 'release', {});
-			unlink(pin_of(dev));
+			if (pin_of(dev))
+				unlink(pin_of(dev));
 			if (length(mac_hex(dev)) == 12) {
 				unlink(hostkey_of(dev));
 				system(`rm -rf ${shellquote(update_dir(dev))}`);
