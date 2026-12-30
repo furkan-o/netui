@@ -328,6 +328,18 @@ const uci = require("uci").cursor();
 const list = (v) => type(v) == "array" ? v : v == null ? [] : [ v ];
 const w = uci.get_all("firewall", "netui_watch");
 const on = w?.[".type"] == "netui_watch" && w.enabled != "0";
+// Run outside a firewall reload (package install, an add-on, or turning watch
+// off), remove prior rules first so destroy set succeeds when !on and rules
+// are never counted twice when on.
+const fd = require("fs").popen("nft -a list chain inet fw4 handle_reject 2>/dev/null");
+if (fd) {
+	for (let l = fd.read("line"); length(l); l = fd.read("line")) {
+		const m = match(l, /!netui: blocked attempts.*# handle ([0-9]+)/);
+		if (m)
+			print(`delete rule inet fw4 handle_reject handle ${m[1]}\n`);
+	}
+	fd.close();
+}
 if (!on) {
 	print("destroy set inet fw4 netui_blocked4\ndestroy set inet fw4 netui_blocked6\n");
 	exit(0);
@@ -357,17 +369,6 @@ uci.foreach("firewall", "zone", (z) => {
 if (!length(devices))
 	exit(0);
 const devs = join(", ", map(devices, (d) => `"${d}"`));
-// Run outside a firewall reload (package install, an add-on), the rule from
-// the last run is still there: replace it, never count twice.
-const fd = require("fs").popen("nft -a list chain inet fw4 handle_reject 2>/dev/null");
-if (fd) {
-	for (let l = fd.read("line"); length(l); l = fd.read("line")) {
-		const m = match(l, /!netui: blocked attempts.*# handle ([0-9]+)/);
-		if (m)
-			print(`delete rule inet fw4 handle_reject handle ${m[1]}\n`);
-	}
-	fd.close();
-}
 for (let f in [ [ "4", "ipv4_addr", "ip" ], [ "6", "ipv6_addr", "ip6" ] ]) {
 	print(`add set inet fw4 netui_blocked${f[0]} { type ${f[1]} . ${f[1]} . inet_proto . inet_service; flags dynamic, timeout; timeout 7d; size 1024; counter; }\n`);
 	print(`insert rule inet fw4 handle_reject iifname { ${devs} } ct state new meta l4proto { tcp, udp } update @netui_blocked${f[0]} { ${f[2]} saddr . ${f[2]} daddr . meta l4proto . th dport } comment "!netui: blocked attempts"\n`);
