@@ -35,7 +35,7 @@ export function dohDhcpCleanOps(dhcp: UciConfig, cfg: UciConfig): UciOp[] {
   ]);
   const own = (v: string) => {
     const m = /^(?:127\.0\.0\.1|::1)#(\d+)$/.exec(v);
-    return doh.includes(v) || CANARIES.includes(v) || (!!m && ports.has(m[1]));
+    return doh.includes(v) || (dohActive(dhcp) && CANARIES.includes(v)) || (doh.length > 0 && !!m && ports.has(m[1]));
   };
   const servers = [...new Set([...list(s.server), ...list(s.doh_backup_server)])].filter((v) => v && !own(v));
   const nr = str(s.doh_backup_noresolv);

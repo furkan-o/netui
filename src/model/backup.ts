@@ -40,8 +40,12 @@ export function untar(data: Uint8Array): Map<string, Uint8Array> {
     if (h.every((b) => b === 0)) break;
     const prefix = text(h.subarray(345, 500));
     let name = (prefix ? `${prefix}/` : '') + text(h.subarray(0, 100));
-    const size = parseInt(text(h.subarray(124, 136)).trim() || '0', 8);
-    if (Number.isNaN(size)) throw new BackupError('This is not a backup file: the archive is damaged.');
+    const sizeStr = text(h.subarray(124, 136)).trim() || '0';
+    if (!/^[0-7]+$/.test(sizeStr)) throw new BackupError('This is not a backup file: the archive is damaged.');
+    const size = parseInt(sizeStr, 8);
+    if (!Number.isSafeInteger(size) || off + 512 + size > data.length) {
+      throw new BackupError('This is not a backup file: the archive is damaged.');
+    }
     const type = String.fromCharCode(h[156]!);
     const body = data.subarray(off + 512, off + 512 + size);
     off += 512 + Math.ceil(size / 512) * 512;
@@ -59,7 +63,20 @@ export function untar(data: Uint8Array): Map<string, Uint8Array> {
 export function uciValues(conf: string, type: string, option: string, name?: string): string[] {
   const out: string[] = [];
   let inSection = false;
-  for (const line of conf.split('\n')) {
+  for (const raw of conf.split('\n')) {
+    // Strip unquoted trailing "# comment" markers.
+    let quote = '';
+    let line = raw;
+    for (let i = 0; i < raw.length; i++) {
+      const ch = raw[i]!;
+      if (quote) {
+        if (ch === quote && raw[i - 1] !== '\\') quote = '';
+      } else if (ch === "'" || ch === '"') quote = ch;
+      else if (ch === '#') {
+        line = raw.slice(0, i);
+        break;
+      }
+    }
     const sec = /^\s*config\s+(\S+)(?:\s+['"]?([^'"\s]+)['"]?)?/.exec(line);
     if (sec) {
       inSection = sec[1] === type && (name === undefined || sec[2] === name);

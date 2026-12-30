@@ -28,7 +28,7 @@ export interface SqmDraft {
 /** The queue on `wanL3` if one exists, else the first queue. */
 export function normalizeSqm(cfg: UciConfig, wanL3?: string): SqmQueue | undefined {
   const qs = sectionsOfType(cfg, 'queue').filter((x) => x['.name'] !== SQM_WAN2);
-  const q = qs.find((x) => str(x.interface) === wanL3) ?? qs[0];
+  const q = qs.find((x) => str(x.interface) === wanL3) ?? qs.find((x) => !str(x.interface) || /^eth|^wan|^pppoe/.test(str(x.interface) ?? ''));
   return (
     q && {
       section: q['.name'],
@@ -49,7 +49,7 @@ export function sqmDraft(q: SqmQueue | undefined): SqmDraft {
 export function validateSqm(d: SqmDraft): Partial<Record<keyof SqmDraft, string>> {
   const e: Partial<Record<keyof SqmDraft, string>> = {};
   if (!d.enabled) return e;
-  const bad = (v: string) => !/^\d+(\.\d+)?$/.test(v) || Number(v) <= 0 || Number(v) > 100_000;
+  const bad = (v: string) => !/^\d+(\.\d+)?$/.test(v) || Number(v) < 0.001 || Number(v) > 100_000;
   if (bad(d.down)) e.down = 'Enter your download speed in Mbps.';
   if (bad(d.up)) e.up = 'Enter your upload speed in Mbps.';
   return e;
@@ -87,7 +87,7 @@ export function sqmWan2Draft(cfg: UciConfig): SqmWan2Draft {
 export function validateSqmWan2(d: SqmWan2Draft): Partial<Record<keyof SqmWan2Draft, string>> {
   const e: Partial<Record<keyof SqmWan2Draft, string>> = {};
   if (!d.down2 && !d.up2) return e;
-  const bad = (v: string) => !/^\d+(\.\d+)?$/.test(v) || Number(v) <= 0 || Number(v) > 100_000;
+  const bad = (v: string) => !/^\d+(\.\d+)?$/.test(v) || Number(v) < 0.001 || Number(v) > 100_000;
   if (bad(d.down2)) e.down2 = 'Enter WAN2\'s download speed in Mbps.';
   if (bad(d.up2)) e.up2 = 'Enter WAN2\'s upload speed in Mbps.';
   return e;
@@ -103,7 +103,7 @@ export function sqmWan2Ops(enabled: boolean, d: SqmWan2Draft, cfg: UciConfig, wa
   const on = enabled && !!d.down2 && !!d.up2;
   const values = {
     enabled: on ? '1' : '0',
-    ...(on ? { interface: wan2L3, qdisc: 'cake', script: 'piece_of_cake.qos' } : {}),
+    ...(on ? { ...(wan2L3 ? { interface: wan2L3 } : {}), qdisc: 'cake', script: 'piece_of_cake.qos' } : {}),
     download: kbit(d.down2),
     upload: kbit(d.up2),
   };

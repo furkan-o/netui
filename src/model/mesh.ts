@@ -74,6 +74,7 @@ export function meshOps(on: boolean, wireless: UciConfig, network: UciConfig, li
     if (wireless[MESH_SECTION]) {
       ops.push({ op: 'set', config: 'wireless', section: MESH_SECTION, values: { device: m.radio, disabled: '0' } });
       if (vlans.length) ops.push({ op: 'set', config: 'wireless', section: MESH_SECTION, values: { network_vlan: vlans } });
+      else if (wireless[MESH_SECTION].network_vlan !== undefined) ops.push({ op: 'unset', config: 'wireless', section: MESH_SECTION, options: ['network_vlan'] });
     } else {
       ops.push({
         op: 'add',

@@ -92,14 +92,23 @@ export interface BlockRule {
   name: string;
 }
 
+const BLOCK_NARROW = ['src_ip', 'src_port', 'family', 'start_time', 'stop_time', 'weekdays', 'start_date', 'stop_date', 'ipset', 'limit'];
+
 export function normalizeBlockRules(fw: UciConfig): BlockRule[] {
   return sectionsOfType(fw, 'rule')
     .filter((s) => {
-      const target = str(s.target);
-      if (target !== 'REJECT' && target !== 'DROP') return false;
+      const target = (str(s.target) ?? '').toUpperCase();
+      if (!target || (!'REJECT'.startsWith(target) && !'DROP'.startsWith(target))) return false;
       if (list(s.src_mac).length === 0) return false;
-      // Rules narrowed by port, protocol or destination are policies, not blocks.
-      return !s.dest_port && !s.dest_ip && !s.proto && str(s.dest) === '*';
+      // Rules narrowed by port, protocol, zone, schedule, family or destination are policies, not full blocks.
+      return (
+        !s.dest_port &&
+        !s.dest_ip &&
+        !s.proto &&
+        str(s.dest) === '*' &&
+        str(s.src) === '*' &&
+        !BLOCK_NARROW.some((k) => s[k] !== undefined)
+      );
     })
     .map((s) => ({
       section: s['.name'],
@@ -195,8 +204,8 @@ export function validatePortForward(
   else if (!subnets.some((s) => inSubnet(p.destIp, s.address, s.prefix))) e.destIp = 'Not on any local network.';
   else if (subnets.some((s) => s.gateway === p.destIp)) e.destIp = 'That is the router itself.';
   if (p.srcIp) {
-    const c = parseCidr(p.srcIp);
-    if (!c) e.srcIp = 'An IPv4 address or subnet like 203.0.113.0/24.';
+    const parts = p.srcIp.split(/[\s,]+/).filter(Boolean);
+    if (parts.some((part) => !parseCidr(part))) e.srcIp = 'An IPv4 address or subnet like 203.0.113.0/24.';
   }
   return e;
 }
@@ -271,7 +280,7 @@ export function dmzRanges(claimed: [number, number][]): string[] {
 const dmzSections = (fw: UciConfig) => sectionsOfType(fw, 'redirect').filter((s) => str(s.name) === DMZ_NAME);
 
 export function normalizeDmz(fw: UciConfig, network?: UciConfig): Dmz | undefined {
-  const secs = dmzSections(fw);
+  const secs = dmzSections(fw).filter((s) => bool(s.enabled, true));
   if (!secs.length) return undefined;
   const stored = secs.map((s) => str(s.src_dport)).join(' ');
   return { destIp: str(secs[0]!.dest_ip) ?? '', stale: stored !== dmzRanges(claimedWanPorts(fw, network)).join(' ') };

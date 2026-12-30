@@ -61,7 +61,7 @@ export function validateLimit(d: LimitDraft): string | null {
     ['Upload', d.upload],
   ] as const) {
     if (!v) continue;
-    if (!RATE.test(v) || +v <= 0) return `${label} is a speed in Mbit/s, e.g. 10 or 0.5.`;
+    if (!RATE.test(v) || +v < 0.01) return `${label} is a speed in Mbit/s, e.g. 10 or 0.5.`;
     if (+v > 10000) return `${label} is at most 10000 Mbit/s.`;
   }
   return null;

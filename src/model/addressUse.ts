@@ -50,9 +50,17 @@ const WHERE: { config: Pkg; types: string[]; keys: string[] }[] = [
   { config: 'upnpd', types: ['perm_rule'], keys: ['int_addr'] },
 ];
 
-/** The address itself, the address as a one-host prefix, or a DNS entry that ends in it. */
-const names = (v: string, ip: string) => v === ip || v === `${ip}/32` || (v.startsWith('/') && v.endsWith(`/${ip}`));
-const move = (v: string, from: string, to: string) => (names(v, from) ? (v === `${from}/32` ? `${to}/32` : v.startsWith('/') ? `${v.slice(0, -from.length)}${to}` : to) : v);
+/** The address itself, the address as a one-host prefix, or a DNS entry that ends in it (preserving optional leading "!"). */
+const names = (v: string, ip: string) => {
+  const s = v.replace(/^!/, '');
+  return s === ip || s === `${ip}/32` || (s.startsWith('/') && s.endsWith(`/${ip}`));
+};
+const move = (v: string, from: string, to: string) => {
+  const neg = v.startsWith('!') ? '!' : '';
+  const s = neg ? v.slice(1) : v;
+  if (!names(s, from)) return v;
+  return neg + (s === `${from}/32` ? `${to}/32` : s.startsWith('/') ? `${s.slice(0, -from.length)}${to}` : to);
+};
 
 function label(config: Pkg, s: UciSection, cfg: AddressConfigs, ip: string): string {
   const name = str(s.name) ?? '';
@@ -116,7 +124,12 @@ export function followAddressOps(from: string, to: string, cfg: AddressConfigs):
         for (const k of w.keys) {
           const v = s[k];
           if (v === undefined || !list(v).some((x) => names(x, from))) continue;
-          values[k] = Array.isArray(v) ? v.map((x) => move(x, from, to)) : move(String(v), from, to);
+          values[k] = Array.isArray(v)
+            ? v.map((x) => move(x, from, to))
+            : String(v)
+                .split(/(\s+)/)
+                .map((x) => (x.trim() ? move(x, from, to) : x))
+                .join('');
           // (Only where the rule names nothing else on that side: another address may still be in the old zone.)
           const side = k === 'dest_ip' ? 'dest' : 'src';
           if (w.config === 'firewall' && oldZone && newZone && oldZone !== newZone && str(s[side]) === oldZone && list(v).length === 1) values[side] = newZone;

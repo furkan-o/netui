@@ -762,8 +762,11 @@ function addrMatch(values: string[], e: End): Match {
         else m = inSubnet(c.address, e.subnet.address, e.subnet.prefix) ? 'partial' : 'none';
       } else {
         // The address it has and the one reserved for it may differ: a rule for one is about part of it.
-        const hit = e.ips.filter((ip) => inSubnet(ip, c.address, c.prefix)).length;
-        m = hit === 0 ? 'none' : hit === e.ips.length ? 'full' : 'partial';
+        if (!e.ips.length) m = 'unsure';
+        else {
+          const hit = e.ips.filter((ip) => inSubnet(ip, c.address, c.prefix)).length;
+          m = hit === 0 ? 'none' : hit === e.ips.length ? 'full' : 'partial';
+        }
       }
     }
     m = out(m);
@@ -1332,7 +1335,7 @@ function internetIn(m: Model, src: End, dest: End): Path {
     ruleOnly: byRule && !live.length && !dmz,
     why,
     unsure,
-    risky: level === 'none' ? [] : riskyOf(routed?.level === 'some' ? routed.openings : [], live),
+    risky: level === 'none' ? [] : level === 'all' ? [...RISKY] : riskyOf(routed?.level === 'some' ? routed.openings : [], live),
     portCount: count,
   };
 }
@@ -1425,12 +1428,25 @@ export function pathBetween(from: Place, to: Place, ctx: AccessContext): Path {
     }
     if (src.network && out?.portal?.includes(src.network)) p.why.push({ text: `${networkLabel(src.network)} has a sign-in portal: its devices reach the internet only after signing in.` });
   } else if (to.kind === 'router') {
-    p = fromWalk(walk(m, src, src.zones[0], dest, undefined), dest);
-    // A forward from this zone to the router itself is accepted whatever the policy says.
+    const rw = walk(m, src, src.zones[0], dest, undefined);
+    p = fromWalk(rw, dest);
+    // A forward from this zone to the router itself is accepted unless an explicit rule ahead of DNAT blocks it.
     const local = m.localRedirects.filter((f) => f.srcZone === src.zones[0]?.name);
-    if (local.length && p.base === 'block') {
-      p.why.push(...local.map((f) => ({ text: `${fwdName(f)}: port ${f.external} to any address is answered by this router${f.internal && f.internal !== f.external ? `, on port ${f.internal}` : ''}.`, section: f.section, tab: 'forwards' as const })));
-      p.openings = [...p.openings, ...local.map((f) => ({ proto: f.proto, ports: f.internal || f.external }))];
+    if (local.length && p.base === 'block' && p.decided !== 'rule') {
+      p.why.push(
+        ...local.map((f) => ({
+          text: `${fwdName(f)}: port ${f.external} to any address is answered by this router${f.internal && f.internal !== f.external ? `, on port ${f.internal}` : ''}.`,
+          ...(f.injected ? {} : { section: f.section, tab: 'forwards' as const }),
+        })),
+      );
+      p.openings = [
+        ...p.openings,
+        ...local.map((f) => ({
+          proto: f.proto,
+          ports: f.internal || f.external,
+          ...(f.limited || f.srcIp ? { conditional: true } : {}),
+        })),
+      ];
       p.level = 'some';
       p.label = p.openings.every((o) => o.ports && !o.conditional) ? openingsLabel(p.openings) : `${p.openings.length} exceptions`;
     }
