@@ -91,7 +91,15 @@ function switch_state() {
 	const p = popen(cmd);
 	if (!p)
 		return out;
-	const text = p.read('all') ?? '';
+	const limit = 262144;
+	let text = '';
+	while (length(text) < limit) {
+		const want = limit - length(text);
+		const chunk = p.read(want < 32768 ? want : 32768);
+		if (!length(chunk))
+			break;
+		text += chunk;
+	}
 	p.close();
 	for (let line in split(text, '\n')) {
 		let m = match(line, /^Port ([0-9]+): MAC ([0-9a-fA-F:]+)/);

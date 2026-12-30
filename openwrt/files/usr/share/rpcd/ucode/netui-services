@@ -65,13 +65,23 @@ const LOG_TAIL = 32768;
 const USBWAN = '/etc/hotplug.d/net/30-netui-usbwan';
 const STANDBY = '/etc/hotplug.d/iface/30-netui-standby';
 
-function sh(cmd) {
+const MAX_PIPE_BYTES = 524288;
+
+function sh(cmd, max_bytes) {
 	const p = popen(cmd);
 	if (!p)
 		return '';
-	const out = p.read('all');
+	const limit = max_bytes ?? MAX_PIPE_BYTES;
+	let out = '';
+	while (length(out) < limit) {
+		const want = limit - length(out);
+		const chunk = p.read(want < 65536 ? want : 65536);
+		if (!length(chunk))
+			break;
+		out += chunk;
+	}
 	p.close();
-	return out ?? '';
+	return out;
 }
 
 function parse(s) {
@@ -421,7 +431,7 @@ methods.firewall = {
 			const t = o?.table;
 			if (!t || OWN_TABLES[`${t.family} ${t.name}`] || !match(t.family, /^[a-z0-9]+$/) || !match(t.name, /^[A-Za-z0-9_.-]+$/))
 				continue;
-			const body = parse(sh(`nft -j list table ${t.family} '${t.name}' 2>/dev/null`))?.nftables ?? [];
+			const body = parse(sh(`nft -t -j list table ${t.family} '${t.name}' 2>/dev/null`))?.nftables ?? [];
 			const chains = {}, counts = {};
 			for (let x in body) {
 				if (x?.chain?.hook)

@@ -63,13 +63,23 @@ function shellquote(s) {
 	return `'${replace(s, "'", "'\\''")}'`;
 }
 
-function sh(cmd) {
+const MAX_PIPE_BYTES = 1048576;
+
+function sh(cmd, max_bytes) {
 	const p = popen(cmd);
 	if (!p)
 		return '';
-	const out = p.read('all');
+	const limit = max_bytes ?? MAX_PIPE_BYTES;
+	let out = '';
+	while (length(out) < limit) {
+		const want = limit - length(out);
+		const chunk = p.read(want < 65536 ? want : 65536);
+		if (!length(chunk))
+			break;
+		out += chunk;
+	}
 	p.close();
-	return trim(out ?? '');
+	return trim(out);
 }
 
 function load_registry() {
@@ -176,8 +186,8 @@ function post_at(ip, payload, timeout, tls) {
 	const url = tls ? `https://${pinned ? host_in(tls, ip) : ip}/ubus` : `http://${ip}/ubus`;
 	const check = pinned ? `--ca-certificate=${shellquote(tls)} ` : tls ? '--no-check-certificate ' : '';
 	const t = timeout ?? 3;
-	const out = sh(`${BOUNDED}bounded ${t * 2 + 3} uclient-fetch -T ${t} -O - ${check}--header='Content-Type: application/json' --post-file=${body} ${shellquote(url)} 2>${body}.err`);
-	const err = readfile(`${body}.err`) ?? '';
+	const out = sh(`${BOUNDED}bounded ${t * 2 + 3} uclient-fetch -T ${t} -O - ${check}--header='Content-Type: application/json' --post-file=${body} ${shellquote(url)} 2>${body}.err | head -c 524288`, 524288);
+	const err = substr(readfile(`${body}.err`) ?? '', 0, 4096);
 	unlink(body);
 	unlink(`${body}.err`);
 	const r = parse(out);
@@ -372,8 +382,9 @@ const PROBE_WAVE = 16;
 // The HTTPS try is bounded (see BOUNDED); the plain one costs no extra
 // processes, as many run at once.
 const PROBE_SH = BOUNDED + 'n=0; while read ip; do ' +
-	'(uclient-fetch -q -T 2 -O "$1/$ip.part" --header="Content-Type: application/json" --post-file="$1/body" "http://$ip/ubus" >/dev/null 2>&1; ' +
-	'[ $? -eq 5 ] && bounded 7 uclient-fetch -q -T 2 -O "$1/$ip.part" --no-check-certificate --header="Content-Type: application/json" --post-file="$1/body" "https://$ip/ubus" >/dev/null 2>&1; ' +
+	'({ uclient-fetch -q -T 2 -O - --header="Content-Type: application/json" --post-file="$1/body" "http://$ip/ubus" 2>/dev/null; echo $? >"$1/$ip.rc"; } | head -c 65536 >"$1/$ip.part"; ' +
+	'[ "$(cat "$1/$ip.rc" 2>/dev/null)" = 5 ] && bounded 7 uclient-fetch -q -T 2 -O - --no-check-certificate --header="Content-Type: application/json" --post-file="$1/body" "https://$ip/ubus" 2>/dev/null | head -c 65536 >"$1/$ip.part"; ' +
+	'rm -f "$1/$ip.rc"; ' +
 	'mv "$1/$ip.part" "$1/$ip.out" 2>/dev/null || : >"$1/$ip.out") & ' +
 	`n=$((n + 1)); [ $((n % ${PROBE_WAVE})) -eq 0 ] && wait; done <"$1/ips"; wait`;
 
