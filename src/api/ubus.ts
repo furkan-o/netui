@@ -187,10 +187,17 @@ export function clearSession(): void {
  * timeout. uhttpd fills in the caller's own session id, so this cannot end
  * anyone else's. Best effort: the local session goes either way.
  */
+function clearQueue(reason: Error): void {
+  const pending = queue;
+  queue = [];
+  for (const p of pending) p.reject(reason);
+}
+
 export async function signOut(): Promise<void> {
   const s = getSession();
   signedOut = true;
   clearSession();
+  clearQueue(new SessionExpiredError());
   if (!s) return;
   try {
     await post(makeRequest(s.id, 'session', 'destroy', {}), DEFAULT_TIMEOUT_MS);
@@ -208,6 +215,7 @@ export function onSessionExpired(listener: ExpiredListener): () => void {
 /** Drop the session and route to login, optionally explaining why. */
 export function expireSession(notice?: string): void {
   clearSession();
+  clearQueue(new SessionExpiredError());
   for (const l of expiredListeners) l(notice);
 }
 
@@ -272,7 +280,7 @@ function makeRequest(sid: string, object: string, method: string, args: object):
   return { jsonrpc: '2.0', id: nextId++, method: 'call', params: [sid, object, method, args] };
 }
 
-async function post(body: RpcRequest | RpcRequest[], timeoutMs: number): Promise<unknown> {
+async function post(body: RpcRequest | RpcRequest[], timeoutMs: number, skipBusyHoldoff = false): Promise<unknown> {
   let res: Response;
   try {
     res = await fetch(ENDPOINT, {
@@ -283,7 +291,7 @@ async function post(body: RpcRequest | RpcRequest[], timeoutMs: number): Promise
     });
   } catch (err) {
     if (err instanceof DOMException && err.name === 'TimeoutError') {
-      routerBusy();
+      if (!skipBusyHoldoff) routerBusy();
       throw new TransportError('The router did not answer in time', { cause: err, timedOut: true });
     }
     throw new TransportError('Router unreachable', { cause: err });
@@ -342,6 +350,8 @@ export interface CallOptions {
    * listeners, so the caller can call expireSession() with an explanation.
    */
   deferExpiry?: boolean;
+  /** Do not trigger the global BUSY_HOLDOFF_MS pause on timeout (used by short confirm polls). */
+  skipBusyHoldoff?: boolean;
 }
 
 /** A single ubus call. `T` is a phantom type carried through to `batch()`. */
@@ -364,7 +374,7 @@ export async function call<T>(
   opts: CallOptions = {},
 ): Promise<T> {
   const s = requireSession(opts.deferExpiry);
-  const raw = await post(makeRequest(s.id, object, method, args), opts.timeoutMs ?? DEFAULT_TIMEOUT_MS);
+  const raw = await post(makeRequest(s.id, object, method, args), opts.timeoutMs ?? DEFAULT_TIMEOUT_MS, opts.skipBusyHoldoff);
   if (Array.isArray(raw) || typeof raw !== 'object' || raw === null) {
     throw new TransportError(`Malformed response for ${object}.${method}`);
   }

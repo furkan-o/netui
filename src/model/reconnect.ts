@@ -244,11 +244,12 @@ function approvalImpact(before: UciConfig, after: UciConfig): Pick<Impact, 'cuto
 
 /** Where the address this page was opened at goes, if a change moves it. */
 function movedFrom(before: UciConfig, after: UciConfig, host: string): string | undefined {
+  const norm = host.replace(/^\[|\]$/g, '').toLowerCase();
   for (const s of sectionsOfType(before, 'interface')) {
     const a = readAddress(s).address;
     const next = after[s['.name']];
     const b = next && readAddress(next).address;
-    if (a === host && b && b !== a) return b;
+    if (a?.toLowerCase() === norm && b && b.toLowerCase() !== a.toLowerCase()) return b;
   }
   return undefined;
 }

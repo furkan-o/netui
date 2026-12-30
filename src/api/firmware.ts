@@ -128,7 +128,7 @@ export async function uploadImage(file: Blob): Promise<ImageCheck> {
     { path: IMAGE_PATH },
     { permissionDeniedIsAuth: false, timeoutMs: 30_000 },
   );
-  return { valid: !!r.valid, deviceMatch: r.tests?.fwtool_device_match !== false, sha256: up.sha256sum, size: up.size };
+  return { valid: !!r.valid, deviceMatch: r.tests?.fwtool_device_match === true, sha256: up.sha256sum, size: up.size };
 }
 
 /**

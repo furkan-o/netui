@@ -171,7 +171,8 @@ export async function runApply(
   onPhase({ phase: 'waiting', deadline });
   await deps.sleep(Math.max(plan.disruptive || plan.newAddress ? HOLDOFF_DISRUPTIVE_MS : HOLDOFF_MS, (plan.settleS ?? 0) * 1000));
 
-  const movesUi = plan.newAddress !== undefined && plan.newAddress !== deps.location.hostname;
+  const normHost = (h: string) => h.replace(/^\[|\]$/g, '').toLowerCase();
+  const movesUi = plan.newAddress !== undefined && normHost(plan.newAddress) !== normHost(deps.location.hostname);
   if (movesUi) return handOff(plan, plan.newAddress!, deadline, deps, onPhase);
 
   onPhase({ phase: 'confirming', deadline });
@@ -331,7 +332,8 @@ export function markTab(win: Pick<Window, 'name'> = window): string {
 
 export function buildHandoffUrl(loc: ApplyDeps['location'], address: string, h: Handoff): string {
   const port = loc.port ? `:${loc.port}` : '';
-  const host = address.includes(':') ? `[${address}]` : address;
+  const host = address.includes(':') ? `[${address.replace(/^\[|\]$/g, '')}]` : address;
+  if (!HOST.test(host)) throw new Error(`Invalid handoff address: ${address}`);
   const payload = encodeURIComponent(btoa(JSON.stringify(h)));
   return `${loc.protocol}//${host}${port}${loc.pathname}#${h.returnTo}?${HANDOFF_PARAM}=${payload}`;
 }
@@ -352,7 +354,7 @@ function cleanHandoff(raw: unknown, now: number): Handoff | null {
   const h = raw as Partial<Handoff> | null;
   const s = h?.session;
   if (!s || typeof s.id !== 'string' || !SID.test(s.id)) return null;
-  if (typeof h.deadline !== 'number' || h.deadline <= now || h.deadline > now + HANDOFF_MAX_MS) return null;
+  if (typeof h.deadline !== 'number' || !Number.isFinite(h.deadline) || h.deadline <= now || h.deadline > now + HANDOFF_MAX_MS) return null;
   if (typeof h.from !== 'string' || !HOST.test(h.from)) return null;
   if (!Array.isArray(h.packages) || !h.packages.every((p) => typeof p === 'string' && PKG.test(p))) return null;
   const returnTo = typeof h.returnTo === 'string' && ROUTE.test(h.returnTo) ? h.returnTo : '/';
@@ -376,12 +378,15 @@ function cleanHandoff(raw: unknown, now: number): Handoff | null {
  */
 export function takeHandoff(win: Pick<Window, 'location' | 'history'> = window, now = Date.now()): Handoff | null {
   const hash = win.location.hash;
-  const at = hash.indexOf(`${HANDOFF_PARAM}=`);
-  if (at < 0) return null;
-  const route = hash.slice(1, hash.lastIndexOf('?', at)) || '/';
+  const qAt = hash.indexOf('?');
+  if (qAt < 0) return null;
+  const params = new URLSearchParams(hash.slice(qAt + 1));
+  const raw = params.get(HANDOFF_PARAM);
+  if (raw === null) return null;
+  const route = hash.slice(1, qAt) || '/';
   win.history.replaceState(null, '', `${win.location.pathname}${win.location.search}#${ROUTE.test(route) ? route : '/'}`);
   try {
-    return cleanHandoff(JSON.parse(atob(decodeURIComponent(hash.slice(at + HANDOFF_PARAM.length + 1)))), now);
+    return cleanHandoff(JSON.parse(atob(raw)), now);
   } catch {
     return null;
   }

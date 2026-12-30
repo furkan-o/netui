@@ -163,7 +163,7 @@ export function applyWithRollback(timeoutS = APPLY_TIMEOUT_S): Promise<unknown> 
 }
 
 export function confirm(timeoutMs = 4_000): Promise<unknown> {
-  return call('uci', 'confirm', {}, { ...APPLY_OPTS, timeoutMs });
+  return call('uci', 'confirm', {}, { ...APPLY_OPTS, timeoutMs, skipBusyHoldoff: true });
 }
 
 export function rollbackNow(): Promise<unknown> {
