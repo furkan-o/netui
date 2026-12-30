@@ -539,7 +539,16 @@ export function validateWlan(
   if (others.some((w) => w.ssid === d.ssid)) return `A WiFi network named "${d.ssid}" already exists.`;
   if (d.radios.length === 0) return 'Select at least one band.';
   if (needsKey(d.security)) {
-    if (d.key.length < 8 || d.key.length > 63) return 'Password must be 8 to 63 characters.';
+    if (d.security === 'psk2' || d.security === 'psk-mixed') {
+      if (!/^([\x20-\x7e]{8,63}|[0-9a-fA-F]{64})$/.test(d.key)) {
+        return 'Password must be 8 to 63 printable ASCII characters (or 64 hex digits).';
+      }
+    } else {
+      const bytes = new TextEncoder().encode(d.key).length;
+      if (/[\x00-\x1f\x7f]/.test(d.key) || bytes < 8 || bytes > 63) {
+        return 'Password must be 8 to 63 bytes without control characters.';
+      }
+    }
   }
   const sixG = ctx.radios?.some((r) => r.band === '6g' && d.radios.includes(r.section));
   if (sixG && d.security !== 'sae' && d.security !== 'owe') return '6 GHz requires WPA3 or Enhanced Open.';

@@ -58,6 +58,7 @@ export function scanSecurity(enc: IwinfoScanEntry['encryption']): string {
   const wpa = enc.wpa ?? [];
   if (!wpa.length) return 'WEP';
   if (auth.includes('owe')) return 'OWE';
+  if (auth.includes('sae')) return auth.includes('psk') ? 'WPA2/WPA3' : 'WPA3';
   return wpa.map((v) => `WPA${v === 1 ? '' : v}`).join('/');
 }
 
