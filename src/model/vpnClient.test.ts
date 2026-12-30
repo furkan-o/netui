@@ -491,7 +491,7 @@ describe('chosen sites', () => {
     // The skip list belongs to the other modes.
     expect(out.dhcp.netui_vpnclient_skip).toBeUndefined();
     // The sites' lookups go to the provider's DNS, routed into the tunnel.
-    expect(out.network.netui_vpnclient_dns0).toMatchObject({ dest: '10.66.0.1/32', lookup: '1051' });
+    expect(out.network.netui_vpnclient_dns0).toMatchObject({ in: 'loopback', dest: '10.66.0.1/32', lookup: '1051' });
     const dnsmasq = Object.values(out.dhcp).find((x) => x['.type'] === 'dnsmasq')!;
     expect(dnsmasq.server).toContain('/video.example.org/10.66.0.1');
     // An IPv6 tunnel carries their IPv6: nothing refused.
@@ -519,6 +519,23 @@ describe('chosen sites', () => {
     expect(off.firewall.netui_vpnclient_no6s!.enabled).toBe('0');
     const dnsmasq = Object.values(off.dhcp).find((x) => x['.type'] === 'dnsmasq')!;
     expect(dnsmasq.server ?? []).not.toContain('/video.example.org/10.66.0.1');
+  });
+
+  it('preserves unrelated user dnsmasq server entries sharing the provider resolver IP and routes IPv6 DNS', () => {
+    const base = wrx();
+    const dm = Object.values(base.dhcp).find((x) => x['.type'] === 'dnsmasq')!;
+    const dhcp = { ...base.dhcp, [dm['.name']]: { ...dm, server: ['/internal.example/1.1.1.1'] } };
+    const ctx = { ...base, dhcp };
+    const wg = parseWgConf(CONF.replace('DNS = 10.66.0.1', 'DNS = 1.1.1.1, 2606:4700:4700::1111')) as WgConf;
+    const d: ClientDraft = { enabled: true, mode: 'sites', devices: [], killSwitch: false, skip: [], sites: ['video.example.org'] };
+    const created = staged(ctx, createClientOps(wg, d, ctx));
+    expect(created.network.netui_vpnclient_dns0).toMatchObject({ in: 'loopback', dest: '1.1.1.1/32' });
+    expect(created.network.netui_vpnclient_dns6_0).toMatchObject({ '.type': 'rule6', in: 'loopback', dest: '2606:4700:4700::1111/128' });
+    const createdDm = Object.values(created.dhcp).find((x) => x['.type'] === 'dnsmasq')!;
+    expect(createdDm.server).toEqual(['/internal.example/1.1.1.1', '/video.example.org/1.1.1.1', '/video.example.org/2606:4700:4700::1111']);
+    const removed = staged(created, deleteClientOps(created));
+    const removedDm = Object.values(removed.dhcp).find((x) => x['.type'] === 'dnsmasq')!;
+    expect(removedDm.server).toEqual(['/internal.example/1.1.1.1']);
   });
 
   it('switches its multi-WAN marks off with the service, so mwan3 has the traffic back', () => {

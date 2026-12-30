@@ -721,16 +721,20 @@ function sitesSections(d: ClientDraft, ipv6: boolean, firewall: UciConfig, dns: 
       type: 'ipset',
       values: { name: [SITES_SET4, SITES_SET6], domain: sites },
     };
-    // The sites' lookups go to the provider's DNS (vpnDnsOps): its addresses into the tunnel, the router's own too.
-    dns.filter(isIPv4).forEach((ip, i) => {
-      net(`netui_vpnclient_dns${i}`, 'rule', { dest: `${ip}/32`, lookup: CLIENT_TABLE, priority: PRIO_VPN });
+    // The sites' lookups go to the provider's DNS (vpnDnsOps): route only the router's own (loopback) queries into the tunnel.
+    const dnsV4 = dns.filter(isIPv4);
+    const dnsV6 = ipv6 ? dns.filter((ip) => !isIPv4(ip) && ip.includes(':')) : [];
+    dnsV4.forEach((ip, i) => {
+      net(`netui_vpnclient_dns${i}`, 'rule', { in: 'loopback', dest: `${ip}/32`, lookup: CLIENT_TABLE, priority: PRIO_VPN });
+    });
+    dnsV6.forEach((ip, i) => {
+      net(`netui_vpnclient_dns6_${i}`, 'rule6', { in: 'loopback', dest: ip.includes('/') ? ip : `${ip}/128`, lookup: CLIENT_TABLE, priority: PRIO_VPN });
     });
     // No src and no dest: fw4 puts it in mangle_output, the router's own traffic.
-    const dns4 = dns.filter(isIPv4);
-    if (dns4.length)
+    if (dnsV4.length)
       fw('netui_vpnclient_dnsmark', 'rule', {
         name: 'netui: VPN DNS past multi-WAN',
-        dest_ip: dns4,
+        dest_ip: dnsV4,
         proto: 'all',
         target: 'MARK',
         set_mark: MWAN3_DEFAULT,
@@ -774,22 +778,26 @@ function sitesSections(d: ClientDraft, ipv6: boolean, firewall: UciConfig, dns: 
   return out;
 }
 
-/** The provider's IPv4 DNS servers, for the chosen sites' lookups. */
-const dns4 = (dns: string[]) => dns.filter(isIPv4);
+/** The provider's DNS servers usable for the chosen sites' lookups. */
+const siteDns = (dns: string[], ipv6: boolean) => dns.filter((ip) => isIPv4(ip) || (ipv6 && ip.includes(':')));
 
 /**
  * dnsmasq's `server=/<site>/<dns>` entries for the chosen sites while the
- * service is on: netui's are the ones that name one of `ours` (the provider's
- * DNS servers, from before and after the change).
+ * service is on. When `tracked` records the exact entries netui added, only
+ * those are removed so unrelated user entries sharing a common resolver (like
+ * 1.1.1.1) survive.
  */
-function vpnDnsOps(dhcp: UciConfig, ours: string[], wanted: string[]): UciOp[] {
+function vpnDnsOps(dhcp: UciConfig, ours: string[], wanted: string[], tracked: string[] = [], legacy = false): UciOp[] {
   const s = sectionsOfType(dhcp, 'dnsmasq')[0];
   if (!s) return [];
   const before = list(s.server);
-  const own = new Set(ours);
+  const owned = new Set(tracked);
+  const ownIps = new Set(ours);
   const keep = before.filter((e) => {
+    if (tracked.length) return !owned.has(e);
+    if (!legacy) return true;
     const m = /^\/[^/]+\/(.+)$/.exec(e);
-    return !(m && own.has(m[1]!));
+    return !(m && ownIps.has(m[1]!));
   });
   const after = [...keep, ...wanted];
   if (after.length === before.length && after.every((e, i) => e === before[i])) return [];
@@ -798,11 +806,21 @@ function vpnDnsOps(dhcp: UciConfig, ours: string[], wanted: string[]): UciOp[] {
     : [{ op: 'unset', config: 'dhcp', section: s['.name'], options: ['server'] }];
 }
 
-/** The entries for a draft: each chosen site to each of the provider's IPv4 DNS servers. */
-function wantedDns(d: ClientDraft, dns: string[]): string[] {
+/** The entries for a draft: each chosen site to each usable provider DNS server. */
+function wantedDns(d: ClientDraft, dns: string[], ipv6: boolean): string[] {
   if (d.mode !== 'sites' || !d.enabled) return [];
   const sites = skipEntries(d.sites).filter((e) => e.kind === 'site');
-  return sites.flatMap((e) => dns4(dns).map((ip) => `/${e.value}/${ip}`));
+  return sites.flatMap((e) => siteDns(dns, ipv6).map((ip) => `/${e.value}/${ip}`));
+}
+
+function trackDnsEntriesOp(network: UciConfig, wanted: string[]): UciOp[] {
+  const cur = list(network[CLIENT_IFACE]?.netui_vpn_dns_entries);
+  if (cur.length === wanted.length && cur.every((e, i) => e === wanted[i])) return [];
+  return wanted.length
+    ? [{ op: 'set', config: 'network', section: CLIENT_IFACE, values: { netui_vpn_dns_entries: wanted } }]
+    : cur.length
+      ? [{ op: 'unset', config: 'network', section: CLIENT_IFACE, options: ['netui_vpn_dns_entries'] }]
+      : [];
 }
 
 /** The managed sections on the router now. */
@@ -867,7 +885,12 @@ export function createClientOps(conf: WgConf, d: ClientDraft, ctx: Ctx): UciOp[]
     name,
     values,
   });
-  const oldDns = list(ctx.network[CLIENT_IFACE]?.netui_dns);
+  const prev = ctx.network[CLIENT_IFACE];
+  const oldDns = list(prev?.netui_dns);
+  const oldTracked = list(prev?.netui_vpn_dns_entries);
+  const legacy = !!prev && prev.netui_vpn_dns_entries === undefined;
+  const wanted = wantedDns(d, conf.dns, conf.ipv6);
+  if (wanted.length) iface.netui_vpn_dns_entries = wanted;
   return [
     // Replacing an earlier setup: start from nothing.
     ...deleteSections(ctx),
@@ -888,7 +911,7 @@ export function createClientOps(conf: WgConf, d: ClientDraft, ctx: Ctx): UciOp[]
     ...Object.entries(modeSections(d, conf.ipv6, ctx.firewall, conf.dns)).map(([name, w]) =>
       add(w.config, name, w.type, w.values),
     ),
-    ...vpnDnsOps(ctx.dhcp, dns4([...oldDns, ...conf.dns]), wantedDns(d, conf.dns)),
+    ...vpnDnsOps(ctx.dhcp, siteDns([...oldDns, ...conf.dns], true), wanted, oldTracked, legacy),
   ];
 }
 
@@ -896,8 +919,12 @@ export function createClientOps(conf: WgConf, d: ClientDraft, ctx: Ctx): UciOp[]
 export function editClientOps(c: VpnClient, d: ClientDraft, ctx: Ctx): UciOp[] {
   const s = ctx.network[CLIENT_IFACE];
   const dns = list(s?.netui_dns);
+  const tracked = list(s?.netui_vpn_dns_entries);
+  const legacy = !!s && s.netui_vpn_dns_entries === undefined;
+  const wanted = wantedDns(d, dns, c.ipv6);
   const ops = sync(modeSections(d, c.ipv6, ctx.firewall, dns), currentModeSections(ctx), ctx);
-  ops.push(...vpnDnsOps(ctx.dhcp, dns4(dns), wantedDns(d, dns)));
+  ops.push(...vpnDnsOps(ctx.dhcp, siteDns(dns, true), wanted, tracked, legacy));
+  ops.push(...trackDnsEntriesOp(ctx.network, wanted));
   const peer = ctx.network[clientSection.peer];
   // Set up by an earlier version without IPv6 masquerading: LAN devices' IPv6 would be dropped.
   const zone = ctx.firewall[clientSection.zone];
@@ -926,7 +953,11 @@ export function editClientOps(c: VpnClient, d: ClientDraft, ctx: Ctx): UciOp[] {
 }
 
 export function deleteClientOps(ctx: Ctx): UciOp[] {
-  return [...deleteSections(ctx), ...vpnDnsOps(ctx.dhcp, dns4(list(ctx.network[CLIENT_IFACE]?.netui_dns)), [])];
+  const s = ctx.network[CLIENT_IFACE];
+  return [
+    ...deleteSections(ctx),
+    ...vpnDnsOps(ctx.dhcp, siteDns(list(s?.netui_dns), true), [], list(s?.netui_vpn_dns_entries), !!s && s.netui_vpn_dns_entries === undefined),
+  ];
 }
 
 /** Every section of the setup (not dnsmasq's server entries: vpnDnsOps). */
