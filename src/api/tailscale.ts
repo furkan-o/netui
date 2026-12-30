@@ -34,7 +34,7 @@ async function act(method: string, args: object = {}): Promise<void> {
 }
 
 export const tailscaleLogin = () => act('login');
-export const tailscaleUp = () => act('up');
+export const tailscaleUp = () => act('up', { async: true });
 export const tailscaleDown = () => act('down');
 export const tailscaleLogout = () => act('logout');
 export const tailscaleSet = (routes: string[], exitNode: boolean) => act('set', { routes, exit_node: exitNode });

@@ -1625,6 +1625,7 @@ const WRITES = new Set([
   'netui.devices.call',
   'netui.devices.batch',
   'netui.devices.sync',
+  'netui.devices.sync_status',
   'netui.devices.rename',
   'netui.devices.credentials',
   'netui.devices.ssh_key',

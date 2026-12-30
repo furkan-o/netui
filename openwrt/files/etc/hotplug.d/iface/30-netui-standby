@@ -75,16 +75,36 @@ wake() {
 	fi
 }
 
+with_lock() {
+	if command -v flock >/dev/null 2>&1; then
+		exec 9>"${LOCK}.lock"
+		flock 9
+		"$@"
+		rc=$?
+		exec 9>&-
+		return $rc
+	fi
+	lock "$LOCK"
+	"$@"
+	rc=$?
+	lock -u "$LOCK"
+	return $rc
+}
+
+connected_idle() {
+	wan1_online && idle
+}
+
+standby_idle() {
+	[ "$(uci -q get wireless.wanb_sta.netui_standby)" = 1 ] && [ "$(uci -q get mwan3.wanb.enabled)" = 1 ] && wan1_online && idle
+}
+
 case "$ACTION" in
 connected)
-	lock "$LOCK"
-	wan1_online && idle
-	lock -u "$LOCK"
+	with_lock connected_idle
 	;;
 disconnected | ifdown)
-	lock "$LOCK"
-	wake
-	lock -u "$LOCK"
+	with_lock wake
 	;;
 ifup)
 	wan1_online || exit 0
@@ -96,12 +116,7 @@ ifup)
 			if mwan3 use wanb ping -q -c 1 -W 2 -I "$dev" "${target:-1.1.1.1}" >/dev/null 2>&1; then
 				logger -t netui "the WiFi repeater reaches the internet"
 				wait_for_confirm
-				lock "$LOCK"
-				# Re-check standby and WAN1 after wait_for_confirm (may have changed).
-				if [ "$(uci -q get wireless.wanb_sta.netui_standby)" = 1 ] && [ "$(uci -q get mwan3.wanb.enabled)" = 1 ] && wan1_online; then
-					idle
-				fi
-				lock -u "$LOCK"
+				with_lock standby_idle
 				exit 0
 			fi
 			sleep 3

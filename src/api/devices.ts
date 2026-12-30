@@ -124,7 +124,20 @@ export async function syncDevices(mac?: string, settle = true): Promise<Record<s
       failed[m] = e instanceof Error ? e.message : String(e);
     }
   }
-  const sync = async (m?: string) => check(await call<SyncResult & DevicePluginError>('netui.devices', 'sync', m ? { mac: m } : {})).devices;
+  const sync = async (m?: string): Promise<Record<string, SyncOutcome>> => {
+    const r = await call<SyncResult & { pending?: boolean } & DevicePluginError>(
+      'netui.devices',
+      'sync',
+      m ? { mac: m, async: true } : { async: true },
+    );
+    if (!r?.pending) return check(r).devices;
+    for (let i = 0; i < 60; i++) {
+      await pause(1_000);
+      const st = await call<SyncResult & { running: boolean } & DevicePluginError>('netui.devices', 'sync_status');
+      if (!st?.running) return check(st).devices;
+    }
+    throw new TransportError('Timed out waiting for access point sync', { timedOut: true });
+  };
   const out = await sync(mac);
   // An access point whose bridge just restarted can still be settling (its
   // web server, its radios): give it a few more tries on its own.

@@ -186,21 +186,30 @@ function repair_routes(c) {
 methods.wan2 = {
 	call: function() {
 		const c = cursor();
-		if (access(USBWAN) && c.get('network', 'wanb', 'device') == 'usbwan' && !access('/sys/class/net/usbwan'))
-			for (let dev in lsdir('/sys/class/net') ?? [])
-				if (match(dev, /^[A-Za-z0-9_.-]+$/))
-					system(`ACTION=add INTERFACE=${dev} /bin/sh ${USBWAN} </dev/null >/dev/null 2>&1`);
+		const needsUsb = access(USBWAN) && c.get('network', 'wanb', 'device') == 'usbwan' && !access('/sys/class/net/usbwan');
 		const sta = c.get('wireless', 'wanb_sta', 'ifname') ?? 'wanb-sta';
 		const standby = c.get('wireless', 'wanb_sta', 'mode') == 'sta' && c.get('wireless', 'wanb_sta', 'netui_standby') == '1';
 		const phy = trim(readfile(STANDBY_STATE) ?? '');
+		const table = c.get('network', 'netui_vpnclient_route', 'table');
+		const vpnTable = table && match(table, /^[0-9]+$/) && c.get('network', 'vpnclient', 'disabled') != '1' ? table : '';
+		const lines = [];
+		if (needsUsb)
+			push(lines, `for dev in /sys/class/net/*; do d=\${dev##*/}; case "$d" in *[!A-Za-z0-9_.-]*) continue;; esac; ACTION=add INTERFACE="$d" /bin/sh ${USBWAN} </dev/null >/dev/null 2>&1; done`);
 		if (!standby && phy) {
 			unlink(STANDBY_STATE);
 			if (match(phy, /^[A-Za-z0-9_.-]+$/))
-				system(`ubus call wpa_supplicant phy_set_state '{"phy":"${phy}","stop":false}' >/dev/null 2>&1`);
+				push(lines, `ubus call wpa_supplicant phy_set_state '{"phy":"${phy}","stop":false}' >/dev/null 2>&1`);
 		} else if (standby && match(sta, /^[A-Za-z0-9_.-]+$/) && access(`/sys/class/net/${sta}`) &&
-		           (hex(trim(readfile(`/sys/class/net/${sta}/flags`) ?? '')) & 1) && access(STANDBY))
-			system(`ACTION=ifup INTERFACE=wanb /bin/sh ${STANDBY} </dev/null >/dev/null 2>&1`);
-		repair_routes(c);
+		           (hex(trim(readfile(`/sys/class/net/${sta}/flags`) ?? '')) & 1) && access(STANDBY)) {
+			push(lines, `ACTION=ifup INTERFACE=wanb /bin/sh ${STANDBY} </dev/null >/dev/null 2>&1`);
+		}
+		if (vpnTable)
+			push(lines, `[ -e /sys/class/net/vpnclient ] && [ -z "$(ip route show table ${vpnTable} 2>/dev/null)" ] && ifup vpnclient >/dev/null 2>&1`);
+		push(lines, `[ -e /sys/class/net/tailscale0 ] && [ -z "$(ip route show table 52 2>/dev/null)" ] && /etc/init.d/tailscale restart </dev/null >/dev/null 2>&1 &`);
+		mkdir(RUN, 0700);
+		const body = join('\n', lines);
+		writefile(`${RUN}/wan2.sh`, `#!/bin/sh\nif command -v flock >/dev/null 2>&1; then\n\texec 9>/var/lock/netui-wan2.lock\n\tflock -n 9 || exit 0\nfi\n${body}\n`);
+		system(`/bin/sh ${RUN}/wan2.sh </dev/null >/dev/null 2>&1 &`);
 		return { result: true };
 	}
 };

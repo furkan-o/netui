@@ -16,8 +16,29 @@ start_service() {
 reload_service() {
 	[ "$(uci -q get firewall.netui_approval)" = netui_approval ] || return 0
 	[ -f /usr/share/netui/limits.sh ] || return 0
-	# Once the network has settled; in the background, procd does not wait.
-	( sleep 5; sh /usr/share/netui/limits.sh ) </dev/null >/dev/null 2>&1 &
+	# Coalesce bursts into one background runner; wait briefly for any pending rpcd confirm.
+	pidfile=/var/run/netui-approval-reload.pid
+	if [ -f "$pidfile" ]; then
+		old=$(cat "$pidfile" 2>/dev/null)
+		case "$old" in
+			'' | *[!0-9]*) ;;
+			*) [ -f "/proc/$old/cmdline" ] && grep -q 'netui' "/proc/$old/cmdline" 2>/dev/null && return 0 ;;
+		esac
+	fi
+	(
+		if command -v flock >/dev/null 2>&1; then
+			exec 9>/var/lock/netui-approval-reload.lock
+			flock -n 9 || exit 0
+		fi
+		echo $$ > "$pidfile"
+		trap 'rm -f "$pidfile"' EXIT
+		i=0
+		while [ "$i" -lt 5 ] && [ -n "$(ls -A /var/run/rpcd/snapshot-files 2>/dev/null)" ]; do
+			sleep 1
+			i=$((i + 1))
+		done
+		sh /usr/share/netui/limits.sh
+	) </dev/null >/dev/null 2>&1 &
 }
 
 service_triggers() {

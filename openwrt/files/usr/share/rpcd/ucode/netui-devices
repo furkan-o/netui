@@ -1684,8 +1684,32 @@ const methods = {
 	},
 
 	sync: {
-		args: { mac: 'mac' },
+		args: { mac: 'mac', async: false },
 		call: function(request) {
+			if (request.args.async) {
+				const mac = request.args.mac ? lc(request.args.mac) : '';
+				if (mac && !match(mac, /^([0-9a-f]{2}:){5}[0-9a-f]{2}$/))
+					return { error: 'invalid MAC address' };
+				if (util.job_running(RUN, 'sync.sh', `${RUN}/sync.pid`))
+					return { pending: true };
+				mkdir(RUN, 0700);
+				unlink(`${RUN}/sync.exit`);
+				unlink(`${RUN}/sync.json`);
+				const script = `#!/bin/sh
+echo $$ > ${RUN}/sync.pid
+SYNC_MAC=${shellquote(mac)} ucode -e '
+const util = require("netui.util");
+const m = loadfile("/usr/share/rpcd/ucode/netui-devices")();
+const mac = getenv("SYNC_MAC");
+const r = m["netui.devices"].sync.call({ args: mac ? { mac } : {} });
+util.write_atomic("${RUN}/sync.json", sprintf("%J", r), 0600);
+' >/dev/null 2>&1
+echo $? > ${RUN}/sync.exit
+`;
+				write_atomic(`${RUN}/sync.sh`, script, 0700);
+				system(`/bin/sh ${RUN}/sync.sh </dev/null >/dev/null 2>&1 &`);
+				return { pending: true };
+			}
 			const reg = load_registry();
 			// All: the ones it manages (a monitored one only when asked for by name, to say no).
 			const targets = request.args.mac ? [reg.devices[request.args.mac]] : filter(values(reg.devices), (d) => !d.monitor);
@@ -1694,6 +1718,18 @@ const methods = {
 				if (dev)
 					out[dev.mac] = sync_wifi(dev);
 			return { devices: out };
+		}
+	},
+
+	sync_status: {
+		call: function() {
+			const busy = !access(`${RUN}/sync.exit`) && util.job_running(RUN, 'sync.sh', `${RUN}/sync.pid`);
+			const res = busy ? null : util.read_json(`${RUN}/sync.json`);
+			return {
+				running: busy,
+				devices: res?.devices ?? {},
+				...(res?.error ? { error: res.error } : {}),
+			};
 		}
 	},
 

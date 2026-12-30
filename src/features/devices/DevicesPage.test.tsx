@@ -72,7 +72,7 @@ describe('Devices', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'Adopt' }));
 
     await waitFor(() => expect(calls('adopt')).toEqual([{ ip: '192.168.1.2', password: '', name: 'Office AP' }]));
-    await waitFor(() => expect(calls('sync')).toEqual([{ mac: recorded.pending.mac }]));
+    await waitFor(() => expect(calls('sync')).toEqual([{ mac: recorded.pending.mac, async: true }]));
     expect(await screen.findByText(/Office AP is online and broadcasting/)).toBeTruthy();
     expect(screen.queryByRole('table', { name: 'Ready to adopt' })).toBeNull();
   });
@@ -212,7 +212,7 @@ describe('Devices', () => {
   it('copies every WiFi change to the access points after an apply', async () => {
     seedDevices(router, { managed: [recorded.device] });
     expect(await runServiceHooks(['wireless'])).toEqual([]);
-    expect(calls('sync')).toEqual([{}]);
+    expect(calls('sync')).toEqual([{ async: true }]);
     // Other packages leave the access points alone.
     await runServiceHooks(['firewall']);
     expect(calls('sync')).toHaveLength(1);
@@ -301,7 +301,7 @@ describe('monitored access points', () => {
   it('is left alone when WiFi changes are copied to access points', async () => {
     seedDevices(router, { managed: [watched] });
     expect(await runServiceHooks(['wireless', 'network'])).toEqual([]);
-    expect(calls('sync')).toEqual([{}]);
+    expect(calls('sync')).toEqual([{ async: true }]);
     // Its networks were not read for a VLAN sync, let alone changed.
     expect(calls('call')).toEqual([]);
   });

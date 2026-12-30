@@ -37,6 +37,18 @@ exec ucode -e 'exit(require("netui.tailscale").login())'
 `;
 
 const loggingIn = () => util.job_running(DIR, DIR, `${DIR}/pid`);
+const upRunning = () => !access(`${DIR}/up.exit`) && util.job_running(DIR, 'up.sh', `${DIR}/up.pid`);
+const UP_SH = `#!/bin/sh
+echo $$ > ${DIR}/up.pid
+rm -f ${DIR}/up.err ${DIR}/up.exit
+ucode -e '
+const fs = require("fs");
+const r = require("netui.tailscale").up([ "--timeout=20s" ]);
+if (r.code != 0) fs.writefile("${DIR}/up.err", r.out || ("tailscale exited with " + r.code));
+exit(r.code);
+'
+echo $? > ${DIR}/up.exit
+`;
 
 // Viewers read status too: leave out the node's persisted state (its keys)
 // and anything else that looks like a credential, recursively.
@@ -74,12 +86,13 @@ const methods = {
 				return { installed: false };
 			const s = run(`${CLI} status --json`);
 			const p = run(`${CLI} debug prefs`);
+			const upErr = upRunning() ? '' : trim(readfile(`${DIR}/up.err`) ?? '');
 			return {
 				installed: true,
 				status: s.code == 0 ? public_status(parse(s.out)) : null,
 				prefs: p.code == 0 ? (type(parse(p.out)) == 'object' ? public_prefs(parse(p.out)) : null) : null,
-				error: s.code == 0 ? null : s.out,
-				loggingIn: loggingIn(),
+				error: s.code == 0 ? (upErr || null) : s.out,
+				loggingIn: loggingIn() || upRunning(),
 			};
 		}
 	},
@@ -103,6 +116,7 @@ const methods = {
 				return { result: true };
 			mkdir(DIR, 0700);
 			unlink(`${DIR}/pid`);
+			unlink(`${DIR}/up.err`);
 			// Start the daemon at boot from now on, and now if it is not running.
 			system('/etc/init.d/tailscale enable; /etc/init.d/tailscale start');
 			writefile(`${DIR}/login.sh`, LOGIN);
@@ -118,14 +132,26 @@ const methods = {
 	// netui's settings and runs that suggestion for anything else, each part
 	// checked to be a --flag or --flag=value: nothing else reaches the shell.
 	up: {
-		call: function() {
+		args: { async: false },
+		call: function(req) {
 			if (!access(CLI))
 				return { error: 'tailscale is not installed' };
+			unlink(`${DIR}/up.err`);
+			if (req.args?.async) {
+				if (upRunning())
+					return { result: true };
+				mkdir(DIR, 0700);
+				unlink(`${DIR}/up.exit`);
+				unlink(`${DIR}/up.pid`);
+				writefile(`${DIR}/up.sh`, UP_SH);
+				system(`/bin/sh ${DIR}/up.sh </dev/null >/dev/null 2>&1 &`);
+				return { result: true };
+			}
 			const r = ts.up([ '--timeout=20s' ]);
 			return r.code == 0 ? { result: true } : { error: r.out || `tailscale exited with ${r.code}` };
 		}
 	},
-	down: { call: () => cli('down') },
+	down: { call: () => (unlink(`${DIR}/up.err`), cli('down')) },
 	logout: { call: () => cli('logout') },
 
 	set: {
