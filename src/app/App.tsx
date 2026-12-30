@@ -12,6 +12,7 @@ import { clearClientCaches, keys, useStagedChanges } from '../api/queries';
 import { ApplyContext, useApply, useApplyController } from '../api/useApply';
 import type { UciConfig } from '../api/types';
 import { ApplyDialog, sectionLabelFor } from '../components/ApplyDialog';
+import { ErrorBoundary } from '../components/ErrorBoundary';
 import { Banner, Button, Spinner } from '../components/ui';
 import { LoginPage } from '../features/auth/LoginPage';
 import { DashboardPage } from '../features/dashboard/DashboardPage';
@@ -129,6 +130,7 @@ function SignedIn({
   handoff?: Handoff;
   applyDeps: () => ApplyDeps;
 }) {
+  const [location] = useHashLocation();
   const ctl = useApplyController(applyDeps);
   const label = useSectionLabel();
   return (
@@ -143,7 +145,8 @@ function SignedIn({
           </>
         }
       >
-        <Switch>
+        <ErrorBoundary resetKey={location}>
+          <Switch>
           <Route path="/" component={DashboardPage} />
           <Route path="/clients/:mac?" component={ClientsPage} />
           <Route path="/topology">
@@ -203,7 +206,8 @@ function SignedIn({
           <Route>
             <NotFound />
           </Route>
-        </Switch>
+          </Switch>
+        </ErrorBoundary>
       </Shell>
       <ApplyDialog ctl={ctl} sectionLabel={label} />
     </ApplyContext.Provider>
@@ -244,19 +248,21 @@ export function App({ handoff, applyDeps = browserDeps }: { handoff?: Handoff; a
   };
 
   return (
-    <Router hook={useHashLocation}>
-      {session ? (
-        <SignedIn session={session} onLogout={logout} handoff={handoff} applyDeps={applyDeps} />
-      ) : (
-        // Rendered in place of any route so the user lands back where they were.
-        <LoginPage
-          notice={notice}
-          onLogin={(s) => {
-            setNotice(null);
-            setSession(s);
-          }}
-        />
-      )}
-    </Router>
+    <ErrorBoundary>
+      <Router hook={useHashLocation}>
+        {session ? (
+          <SignedIn session={session} onLogout={logout} handoff={handoff} applyDeps={applyDeps} />
+        ) : (
+          // Rendered in place of any route so the user lands back where they were.
+          <LoginPage
+            notice={notice}
+            onLogin={(s) => {
+              setNotice(null);
+              setSession(s);
+            }}
+          />
+        )}
+      </Router>
+    </ErrorBoundary>
   );
 }
