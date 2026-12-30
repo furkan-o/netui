@@ -175,23 +175,39 @@ function internetOpen(fw: UciConfig, network?: UciConfig): Check {
 
 /** The sensitive services a tcp/udp rule or forward for these ports reaches. */
 function sensitive(protos: string[], ports: string | undefined): string[] {
-  if (!protos.some((p) => p === 'tcp' || p === 'udp' || p === 'all')) return [];
+  const words = protos.map((p) => p.toLowerCase()).filter(Boolean);
+  const effective = words.length ? words : ['tcp', 'udp'];
+  const negated = effective.some((w) => w.startsWith('!'));
+  const hasTcpUdp = negated
+    ? !effective.every((w) => ['!tcp', '!udp', '!all', '!any', '!*', '!tcpudp', '!6', '!17'].includes(w))
+    : effective.some((p) => p === 'tcp' || p === 'udp' || p === 'all' || p === 'any' || p === '*' || p === 'tcpudp' || p === '6' || p === '17');
+  if (!hasTcpUdp) return [];
   // No port on a tcp/udp rule means every port.
   const ranges = ports ? portsIn(ports) : [[1, 65535] as [number, number]];
   return [...new Set(Object.entries(SENSITIVE_PORTS).filter(([p]) => ranges.some(([a, b]) => a <= +p && +p <= b)).map(([, what]) => what))];
 }
 
-/** The router's own IPv4 addresses, from its settings and its live interfaces. */
+/** The router's own IPv4/IPv6 addresses, from its settings and its live interfaces. */
 function routerAddresses(network: UciConfig | undefined, ifaces: InterfaceDump | undefined): Set<string> {
   const out = new Set<string>();
-  for (const i of network ? sectionsOfType(network, 'interface') : []) for (const a of list(i.ipaddr)) out.add(a.split('/')[0]!);
-  for (const i of ifaces?.interface ?? []) for (const a of i['ipv4-address'] ?? []) out.add(a.address);
+  for (const i of network ? sectionsOfType(network, 'interface') : []) {
+    for (const a of list(i.ipaddr)) out.add(a.split('/')[0]!);
+    for (const a of list(i.ip6addr)) out.add(a.split('/')[0]!);
+  }
+  for (const i of ifaces?.interface ?? []) {
+    for (const a of i['ipv4-address'] ?? []) out.add(a.address);
+    for (const a of i['ipv6-address'] ?? []) out.add(a.address);
+  }
   return out;
 }
 
 function internetServices(fw: UciConfig, network?: UciConfig, ifaces?: InterfaceDump): Check {
   const findings: Finding[] = [];
-  const isAccept = (s: UciSection) => bool(s.enabled, true) && (str(s.target) ?? '').toUpperCase() === 'ACCEPT';
+  // fw4 matches verdict prefixes (e.g. "ACC" for ACCEPT).
+  const isAccept = (s: UciSection) => {
+    const t = (str(s.target) ?? '').toUpperCase();
+    return bool(s.enabled, true) && t.length > 0 && 'ACCEPT'.startsWith(t);
+  };
   for (const r of wanInputRules(fw, network)) {
     const s = fw[r.section]!;
     if (!isAccept(s)) continue;
@@ -212,7 +228,7 @@ function internetServices(fw: UciConfig, network?: UciConfig, ifaces?: Interface
     // Only from some devices: a MAC address never arrives from the internet;
     // private source addresses do not either; a set could hold anything.
     const from = list(s.src_ip);
-    if (s.src_mac !== undefined || s.ipset !== undefined || (from.length && from.every((a) => !a.startsWith('!') && isPrivateRange(a)))) continue;
+    if (s.src_mac !== undefined || (from.length && from.every((a) => !a.startsWith('!') && isPrivateRange(a)))) continue;
     const ports = list(s.dest_port).join(' ');
     const what = sensitive(list(s.proto).length ? list(s.proto).join(' ').split(' ') : ['tcp', 'udp'], ports);
     if (!what.length) continue;
@@ -229,7 +245,7 @@ function internetServices(fw: UciConfig, network?: UciConfig, ifaces?: Interface
   const own = routerAddresses(network, ifaces);
   for (const s of sectionsOfType(fw, 'redirect')) {
     if (!bool(s.enabled, true) || (str(s.target) ?? 'DNAT').toUpperCase() !== 'DNAT' || str(s.name) === DMZ_NAME) continue;
-    const to = str(s.dest_ip);
+    const to = str(s.dest_ip)?.replace(/\/(32|128)$/, '');
     if (!inet.has(str(s.src) ?? '') || (to && !own.has(to))) continue;
     const outside = str(s.src_dport);
     const what = sensitive(list(s.proto).length ? list(s.proto).join(' ').split(' ') : ['tcp', 'udp'], str(s.dest_port) ?? outside);
@@ -373,7 +389,7 @@ function wifiSecurity(wireless: UciConfig): Check[] {
     const ssid = str(s.ssid) ?? s['.name'];
     const enc = str(s.encryption) ?? 'none';
     const security = securityOf(enc);
-    const [base, ...ciphers] = enc.split('+');
+    const [base] = enc.split('+');
     const sameSsid = sectionsOfType(wireless, 'wifi-iface').filter((x) => str(x.ssid) === str(s.ssid) && (str(x.mode) ?? 'ap') === 'ap');
     const key = ssid;
     if (wps.every((f) => f.id !== `wps:${key}`) && bool(s.wps_pushbutton, false)) {
@@ -400,7 +416,11 @@ function wifiSecurity(wireless: UciConfig): Check[] {
       });
       continue;
     }
-    if (base === 'wep-open' || base === 'wep-shared' || base === 'wep' || base === 'psk' || ciphers.includes('tkip') || base === 'psk-mixed') {
+    const isWeakEncryption = (encStr: string) => {
+      const [b, ...cs] = encStr.split('+');
+      return b === 'wep-open' || b === 'wep-shared' || b === 'wep' || b === 'psk' || cs.includes('tkip') || b === 'psk-mixed';
+    };
+    if (isWeakEncryption(enc)) {
       const wep = base!.startsWith('wep');
       const psk2 = ['psk2', 'ccmp'].join('+');
       weak.push({
@@ -412,7 +432,14 @@ function wifiSecurity(wireless: UciConfig): Check[] {
           : 'The original WPA and its TKIP cipher are broken and slow every device down to old speeds. WPA2 works with everything made in the last 15 years.',
         ...(wep
           ? { link: { href: '/settings/wifi', label: 'WiFi' } }
-          : { fix: { label: 'Use WPA2', ops: sameSsid.map((x) => ({ op: 'set' as const, config: 'wireless' as const, section: x['.name'], values: { encryption: psk2 } })) } }),
+          : {
+              fix: {
+                label: 'Use WPA2',
+                ops: sameSsid
+                  .filter((x) => isWeakEncryption(str(x.encryption) ?? 'none'))
+                  .map((x) => ({ op: 'set' as const, config: 'wireless' as const, section: x['.name'], values: { encryption: psk2 } })),
+              },
+            }),
       });
     }
     const k = str(s.key) ?? '';
