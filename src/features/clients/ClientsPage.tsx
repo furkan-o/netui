@@ -618,7 +618,14 @@ export function ClientsPage() {
   const [query, setQuery] = useState('');
   const params = useParams<{ mac?: string }>();
   const [, navigate] = useLocation();
-  const selected = params.mac ? normalizeMac(decodeURIComponent(params.mac)) : null;
+  const selected = useMemo(() => {
+    if (!params.mac) return null;
+    try {
+      return normalizeMac(decodeURIComponent(params.mac));
+    } catch {
+      return null;
+    }
+  }, [params.mac]);
 
   const q = query.trim().toLowerCase();
   // Connected first, then the known devices that are away, each by name.

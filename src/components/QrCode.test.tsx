@@ -11,4 +11,9 @@ describe('QrCode', () => {
     expect(w).toBeGreaterThanOrEqual(25);
     expect(svg.querySelector('path')!.getAttribute('d')!.length).toBeGreaterThan(100);
   });
+
+  it('shows a fallback notice instead of crashing when data exceeds QR capacity', () => {
+    render(<QrCode value={'€'.repeat(1500)} label="Huge" />);
+    expect(screen.getByRole('status').textContent).toMatch(/Too large for a QR code/);
+  });
 });
