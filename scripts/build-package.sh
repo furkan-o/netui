@@ -25,6 +25,15 @@ mkdir -p "$out"
 # The SDK runs as its own user (uid 1000); keep world-write off where possible.
 chmod 0770 "$out"
 
+sdk_image="ghcr.io/openwrt/sdk:$sdk"
+if [[ -n "${SDK_IMAGE_DIGEST:-}" ]]; then
+  [[ "$SDK_IMAGE_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] || {
+    echo "build-package.sh: invalid SDK_IMAGE_DIGEST '$SDK_IMAGE_DIGEST' (expected sha256:<64 hex>)." >&2
+    exit 1
+  }
+  sdk_image="ghcr.io/openwrt/sdk@$SDK_IMAGE_DIGEST"
+fi
+
 # The images default to mirror-03, which is slow from GitHub's runners (~10 min
 # vs seconds). setup.sh still checks the GPG-signed sha256sums whatever the host.
 docker run --rm \
@@ -33,7 +42,7 @@ docker run --rm \
   -v "$out:/out" \
   -e NETUI_VERSION="$version" \
   -e UPSTREAM_URL="${UPSTREAM_URL:-https://downloads.openwrt.org}" \
-  "ghcr.io/openwrt/sdk:$sdk" \
+  "$sdk_image" \
   bash -euo pipefail -c '
     ./setup.sh 2>&1 | grep -E "^(https?:|sdk-|gpg: (Good|BAD))|OK$|FAILED" || true
     [ -f rules.mk ] || { echo "SDK setup failed" >&2; exit 1; }
