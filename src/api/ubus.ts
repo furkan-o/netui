@@ -244,7 +244,9 @@ async function sessionAlive(sid: string): Promise<boolean> {
 }
 
 function touchSession(s: Session): void {
-  saveSession({ ...s, expiresAt: Date.now() + s.timeoutMs });
+  const current = getSession();
+  if (signedOut || !current || current.id !== s.id) return;
+  saveSession({ ...current, expiresAt: Date.now() + current.timeoutMs });
 }
 
 // ---------------------------------------------------------------------------
