@@ -197,18 +197,24 @@ function script(mgr, action, addon, a, pkgs) {
 		s += `echo "Refreshing the package lists"\n`;
 		s += mgr == 'apk' ? `apk update >/dev/null || return 1\n` : `opkg update >/dev/null || return 1\n`;
 		if (mgr == 'apk') {
-			// Room check from apk's own projection.
+			// Room check from apk's own projection (supports B, KiB, MiB, GiB; fails closed on error).
 			const want = join(' ', [...map(pkgs, (p) => `'${p}'`), ...map(filter(a.replaces ?? [], installed), (p) => `'!${p}'`)]);
-			s += `mib() { sed -n 's/^OK: \\([0-9.]*\\) MiB.*/\\1/p'; }\n`;
-			s += `b=$(apk add --simulate 2>/dev/null | mib); n=$(apk add --simulate ${want} 2>/dev/null | mib)\n`;
-			s += `need=$(awk "BEGIN{d=($n-$b)*1024+${SPARE_KIB}; printf \\"%d\\", d<0?0:d}")\n`;
+			s += `kib() { awk '/^OK: [0-9.]+ (B|KiB|MiB|GiB)/{v=$2; u=$3; if(u=="B")v/=1024; else if(u=="MiB")v*=1024; else if(u=="GiB")v*=1048576; printf "%d", v; exit}'; }\n`;
+			s += `b=$(apk add --simulate 2>/dev/null | kib); n=$(apk add --simulate ${want} 2>/dev/null | kib)\n`;
+			s += `case "$b" in ''|*[!0-9]*) echo "Could not check available space."; return 1;; esac\n`;
+			s += `case "$n" in ''|*[!0-9]*) echo "Could not simulate package install."; return 1;; esac\n`;
+			s += `need=$(awk -v b="$b" -v n="$n" "BEGIN{d=(n-b)+${SPARE_KIB}; printf \\"%d\\", d<0?0:d}")\n`;
 			s += `have=$(free_kib)\n`;
+			s += `case "$need" in ''|*[!0-9]*) echo "Could not check available space."; return 1;; esac\n`;
+			s += `case "$have" in ''|*[!0-9]*) echo "Could not check available space."; return 1;; esac\n`;
 			s += `if [ "$need" -gt "$have" ]; then no_room $need $have; return 3; fi\n`;
 		}
 		else {
 			// opkg checks each package as it goes, after earlier dependencies
 			// are in: check the whole set first, so nothing is left half done.
 			s += `need=$(( $(room ${quote_all(pkgs)}) + ${SPARE_KIB} )); have=$(free_kib)\n`;
+			s += `case "$need" in ''|*[!0-9]*) echo "Could not check available space."; return 1;; esac\n`;
+			s += `case "$have" in ''|*[!0-9]*) echo "Could not check available space."; return 1;; esac\n`;
 			s += `if [ "$need" -gt "$have" ]; then no_room $need $have; return 3; fi\n`;
 		}
 		if (a.before == 'portal-off')
@@ -225,9 +231,9 @@ function script(mgr, action, addon, a, pkgs) {
 			const swap = filter(a.swap ?? [], installed);
 			if (length(swap))
 				s += opkg_swap(pkgs[0], swap[0]);
+			else if (length(old))
+				s += opkg_swap(pkgs[0], old[0]);
 			else {
-				if (length(old))
-					s += `opkg remove ${quote_all(old)} || return 1\n`;
 				s += `opkg install ${quote_all(pkgs)} || return 1\n`;
 				// opkg exits 0 when an install fails: ask its database.
 				for (let p in pkgs)
