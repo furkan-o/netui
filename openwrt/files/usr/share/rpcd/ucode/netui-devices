@@ -1474,16 +1474,19 @@ const methods = {
 	// adopt_monitor); https: false keeps its own web certificate, and the
 	// gateway then talks to it over plain HTTP after it proves who it is.
 	adopt: {
-		args: { ip: 'ip', password: 'password', name: 'name', monitor: false, https: true },
+		args: { ip: 'ip', password: 'password', name: 'name', monitor: false, https: true, allow_http: false },
 		call: function(request) {
 			const a = request.args;
 			if (!match(a.ip, /^[0-9]{1,3}(\.[0-9]{1,3}){3}$/))
 				return { error: 'invalid address' };
 			// HTTPS where the device serves it (stock images with LuCI do), so its
 			// root password and the new credentials are not sent in the clear.
+			// Never downgrade silently: a caller must opt in via allow_http.
 			let tls = true;
 			let root = ubus_at(a.ip, NULL_SID, 'session', 'login', { username: 'root', password: a.password ?? '' }, 6, true);
 			if (root.error == 'unreachable') {
+				if (!a.allow_http)
+					return { error: 'https unavailable' };
 				tls = false;
 				root = ubus_at(a.ip, NULL_SID, 'session', 'login', { username: 'root', password: a.password ?? '' });
 			}

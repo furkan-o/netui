@@ -25,19 +25,27 @@ export function AdoptModal({
   const [password, setPassword] = useState('');
   const [monitor, setMonitor] = useState(false);
   const [https, setHttps] = useState(true);
+  const [allowHttp, setAllowHttp] = useState(false);
+  const [httpsMissing, setHttpsMissing] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const adopt = async () => {
+  const adopt = async (retryHttp = allowHttp) => {
     setBusy(true);
     setError(null);
     try {
-      const d = await adoptDevice(device.ip, password, name.trim(), { monitor, https });
+      const d = await adoptDevice(device.ip, password, name.trim(), { monitor, https, allowHttp: retryHttp });
       await qc.invalidateQueries({ queryKey: deviceKeys.list });
       await qc.invalidateQueries({ queryKey: deviceKeys.pending });
       onAdopted(d);
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      const msg = e instanceof Error ? e.message : String(e);
+      if (msg === 'https unavailable') {
+        setHttpsMissing(true);
+        setError('This device did not answer over HTTPS. Only continue over unencrypted HTTP if you trust this network.');
+      } else {
+        setError(msg);
+      }
       setBusy(false);
     }
   };
@@ -135,8 +143,19 @@ export function AdoptModal({
             </>
           )}
         </p>
+        {httpsMissing && (
+          <label class="flex cursor-pointer items-start gap-3">
+            <input type="checkbox" class="mt-1" checked={allowHttp} onChange={(e) => setAllowHttp(e.currentTarget.checked)} />
+            <span>
+              <span class="block text-fg">Allow unencrypted HTTP for this adoption</span>
+              <span class="block text-xs text-muted">
+                Sends its root password and new gateway credentials without encryption on this local network.
+              </span>
+            </span>
+          </label>
+        )}
         {error && (
-          <Banner tone="bad" role="alert">
+          <Banner tone={httpsMissing ? 'warn' : 'bad'} role="alert">
             {error === 'wrong root password' ? 'Wrong root password for that device.' : error}
           </Banner>
         )}

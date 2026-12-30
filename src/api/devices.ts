@@ -51,11 +51,16 @@ export interface AdoptOptions {
   monitor?: boolean;
   /** Monitor only: false keeps its own web certificate, and the connection is plain HTTP. */
   https?: boolean;
+  /** Allow unencrypted HTTP during adoption when the device does not answer over HTTPS. */
+  allowHttp?: boolean;
 }
 
 /** `password` is the access point's current root password ('' on a fresh install). */
 export async function adoptDevice(ip: string, password: string, name: string, opts: AdoptOptions = {}) {
-  const extra = opts.monitor ? { monitor: true, https: opts.https !== false } : {};
+  const extra = {
+    ...(opts.monitor ? { monitor: true, https: opts.https !== false } : {}),
+    ...(opts.allowHttp ? { allow_http: true } : {}),
+  };
   return check(await call<AdoptResult>('netui.devices', 'adopt', { ip, password, name, ...extra })).device!;
 }
 
