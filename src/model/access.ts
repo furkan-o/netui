@@ -100,7 +100,7 @@ export interface ForwardInfo {
   /** Limited to some senders in another way (MAC, source port, address list). */
   limited?: boolean;
   /** Ports an earlier forward takes first: they never reach this one. */
-  shadowed?: { ports: string; by: string }[];
+  shadowed?: { ports: string; by: string; proto?: string }[];
   /** Ports a traffic rule blocks before the forward is accepted: 'all', or the ports. */
   blocked?: string;
   /** NAT loopback: the same forward, used from inside through the router's internet address. */
@@ -432,21 +432,30 @@ function verdictOf(v: string | undefined): 'accept' | 'block' | undefined {
 
 /** The TCP/UDP part of a proto option, the way fw4's parse_protocol reads it. */
 function protocols(v: unknown): { tcpUdp: string[]; other: string[]; negated: boolean } {
-  const tcpUdp = new Set<string>();
+  const included = new Set<string>();
+  const excluded = new Set<string>();
   const other: string[] = [];
   let negated = false;
   const words = list(v).flatMap((w) => w.toLowerCase().split(/[\s,]+/)).filter(Boolean);
   for (let w of words.length ? words : ['tcp', 'udp']) {
-    if (w.startsWith('!')) {
+    const isNot = w.startsWith('!');
+    if (isNot) {
       negated = true;
       w = w.slice(1);
     }
-    if (w === 'all' || w === 'any' || w === '*' || w === 'tcpudp') ['tcp', 'udp'].forEach((p) => tcpUdp.add(p));
-    else if (w === 'tcp' || w === '6') tcpUdp.add('tcp');
-    else if (w === 'udp' || w === '17') tcpUdp.add('udp');
-    else other.push(w);
+    const target = isNot ? excluded : included;
+    if (w === 'all' || w === 'any' || w === '*' || w === 'tcpudp') ['tcp', 'udp'].forEach((p) => target.add(p));
+    else if (w === 'tcp' || w === '6') target.add('tcp');
+    else if (w === 'udp' || w === '17') target.add('udp');
+    else if (!isNot) other.push(w);
   }
-  return { tcpUdp: ['tcp', 'udp'].filter((p) => tcpUdp.has(p)), other, negated };
+  const tcpUdp =
+    included.size > 0
+      ? ['tcp', 'udp'].filter((p) => included.has(p) && !excluded.has(p))
+      : negated
+        ? ['tcp', 'udp'].filter((p) => !excluded.has(p))
+        : [];
+  return { tcpUdp, other, negated };
 }
 
 const macOf = (v: string) => v.toLowerCase().replace(/^!/, '').replace(/-/g, ':');
@@ -581,7 +590,7 @@ function model(ctx: AccessContext): Model {
       // Only a forward without conditions of its own takes the port from everyone.
       if (e.srcZone !== f.srcZone || !protosOverlap(e.proto, f.proto) || e.srcIp || e.limited) continue;
       const o = overlap(e.external, f.external);
-      if (o) f.shadowed = [...(f.shadowed ?? []), { ports: o, by: e.name }];
+      if (o) f.shadowed = [...(f.shadowed ?? []), { ports: o, by: e.name, proto: e.proto }];
     }
     earlier.push(f);
     const fromInternet = uplinkNames.has(f.srcZone);
@@ -1004,13 +1013,17 @@ function walk(m: Model, src: End, srcZone: Zone | undefined, dest: End, destZone
   // any zone, then the source zone's own rules, its forwardings, its policy.
   let decider = read(m.anyRules);
   let base: Base | undefined;
+  let anyFamily: 'ipv4' | 'ipv6' | undefined;
   if (!decider && !toRouter) {
     const anyFwd = m.forwardings.filter((f) => str(f.src) === '*' && (str(f.dest) === '*' || str(f.dest) === destZone?.name));
     if (anyFwd.length) {
       const family = onlyFamily(anyFwd);
       const text = `A forwarding from any zone to ${str(anyFwd[0]!.dest) === '*' ? 'any zone' : dest.label} allows it${family ? `, for ${family === 'ipv4' ? 'IPv4' : 'IPv6'} only` : ''}.`;
       if (!family) base = { allow: true, text };
-      else why.push({ text, tab: 'policies' });
+      else {
+        anyFamily = family;
+        why.push({ text, tab: 'policies' });
+      }
     }
   }
   if (!decider && !base) decider = read(m.zoneRules);
@@ -1030,7 +1043,8 @@ function walk(m: Model, src: End, srcZone: Zone | undefined, dest: End, destZone
   }
   // A forwarding for one family: that family gets through a blocked base
   // (or, with accepting defaults, nothing changes).
-  if (base?.family && !allow) openings.push({ proto: 'tcp udp', ports: '', family: base.family });
+  const famOpen = base?.family ?? anyFamily;
+  if (famOpen && !allow) openings.push({ proto: 'tcp udp', ports: '', family: famOpen });
   const allows = known.filter((h) => h.accept);
   const blocks = known.filter((h) => !h.accept);
   const maybeOpen = hits.some((h) => h.match === 'unsure' && h.accept);
@@ -1211,7 +1225,11 @@ function forwardWhy(f: ForwardInfo, from: string, dest: End): Why[] {
 }
 
 /** A forward's ports that really arrive. */
-const working = (f: ForwardInfo) => f.blocked !== 'all' && !f.shadowed?.some((sh) => sh.ports === f.external);
+const working = (f: ForwardInfo) => {
+  if (f.blocked === 'all') return false;
+  if (!f.shadowed?.length) return true;
+  return subtract({ proto: f.proto, ports: f.external }, f.shadowed.map((sh) => ({ proto: sh.proto ?? f.proto, ports: sh.ports }))).length > 0;
+};
 
 /** Several walks as one path: the most open level, everything any of them opens. */
 function union(ws: Walk[], dest: End): Path | undefined {
@@ -1957,7 +1975,12 @@ export function isolationChecks(
       // Addresses and names (DHCP, DNS) and the clock are what a network needs from its router, and multicast DNS
       // is what the discovery relay for shares listens to (Sharing); anything else is a door.
       const BASIC = [53, 67, 68, 123, 546, 547, 5353];
-      const basic = router.level === 'none' || (router.openings.length > 0 && router.openings.every((o) => o.ports && ranges(o.ports).every(([a, b]) => BASIC.includes(a) && BASIC.includes(b))));
+      const allBasic = (a: number, b: number) => {
+        if (b - a >= BASIC.length) return false;
+        for (let p = a; p <= b; p++) if (!BASIC.includes(p)) return false;
+        return true;
+      };
+      const basic = router.level === 'none' || (router.openings.length > 0 && router.openings.every((o) => o.ports && ranges(o.ports).every(([a, b]) => allBasic(a, b))));
       checks.push(
         basic
           ? {
