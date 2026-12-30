@@ -22,7 +22,9 @@
 
 'use strict';
 
-import { readfile, writefile, mkdir, access, unlink, popen, open } from 'fs';
+import { readfile, writefile, mkdir, access, unlink, open } from 'fs';
+
+const util = require('netui.util');
 
 const DIR = '/var/run/netui-packages';
 const LOG_TAIL = 4096;
@@ -91,14 +93,7 @@ const ADDONS = {
 // librespeed-cli is 8 MB; below this much free space take speedtestcpp.
 const SMALL_BELOW_KIB = 30 * 1024;
 
-function sh(cmd) {
-	const p = popen(cmd);
-	if (!p)
-		return '';
-	const out = p.read('all');
-	p.close();
-	return trim(out ?? '');
-}
+const sh = util.sh;
 
 function manager() {
 	return access('/usr/bin/apk') || access('/sbin/apk') ? 'apk' : access('/bin/opkg') ? 'opkg' : null;
@@ -125,20 +120,8 @@ function tail(path) {
 	return out;
 }
 
-function job() {
-	const raw = readfile(`${DIR}/job.json`);
-	try {
-		return raw ? json(raw) : null;
-	}
-	catch (e) {
-		return null;
-	}
-}
-
-function running() {
-	const pid = trim(readfile(`${DIR}/pid`) ?? '');
-	return !access(`${DIR}/exit`) && !!match(pid, /^[0-9]+$/) && index(readfile(`/proc/${pid}/cmdline`) ?? '', DIR) >= 0;
-}
+const job = () => util.read_json(`${DIR}/job.json`);
+const running = () => util.job_running(DIR);
 
 function quote_all(list) {
 	return join(' ', map(list, (p) => `'${p}'`));

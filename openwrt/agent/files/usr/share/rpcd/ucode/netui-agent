@@ -46,9 +46,11 @@
 
 'use strict';
 
-import { readfile, writefile, mkdir, unlink, rename, access, popen, lsdir, chmod } from 'fs';
+import { readfile, writefile, mkdir, unlink, access, lsdir, chmod } from 'fs';
 import { cursor } from 'uci';
 import { connect } from 'ubus';
+
+const util = require('netui.util');
 
 // One call on a connection of its own, closed again. ucode's ubus module
 // (since 2026-10) frees a connection only on disconnect(): without it rpcd
@@ -72,45 +74,13 @@ const BEFORE = '/etc/netui-agent/before';
 const GATEWAY_KEY = '/usr/libexec/netui-agent/gateway-key';
 const AGENT_VERSION = '@VERSION@';
 
-function shellquote(s) {
-	return `'${replace(s, "'", "'\\''")}'`;
-}
-
-function sh(cmd) {
-	const p = popen(cmd);
-	if (!p)
-		return null;
-	const out = p.read('all');
-	p.close();
-	return trim(out);
-}
-
-function write_atomic(path, text, mode) {
-	const tmp = `${path}.new`;
-	writefile(tmp, '');
-	if (mode != null)
-		chmod(tmp, mode);
-	const wrote = writefile(tmp, text);
-	if (wrote == null || wrote != length(text)) {
-		unlink(tmp);
-		return false;
-	}
-	if (!rename(tmp, path)) {
-		unlink(tmp);
-		return false;
-	}
-	return true;
-}
-
-function read_json(path) {
-	try {
-		const raw = readfile(path);
-		return raw ? json(raw) : null;
-	}
-	catch (e) {
-		return null;
-	}
-}
+const shellquote = util.shellquote;
+const sh = (cmd) => {
+	const out = util.sh_raw(cmd);
+	return out == null ? null : trim(out);
+};
+const write_atomic = util.write_atomic;
+const read_json = util.read_json;
 
 function adopted() {
 	return read_json(STATE);

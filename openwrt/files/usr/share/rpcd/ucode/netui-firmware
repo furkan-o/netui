@@ -20,13 +20,12 @@
 
 import { readfile, writefile, mkdir, access, unlink, open } from 'fs';
 
+const util = require('netui.util');
 const DIR = '/var/run/netui-fw';
 const OWUT = '/usr/bin/owut';
 const LOG_TAIL = 6144;
 
-function shellquote(s) {
-	return `'${replace(s, "'", "'\\''")}'`;
-}
+const shellquote = util.shellquote;
 
 function installed_release() {
 	return match(readfile('/etc/openwrt_release') ?? '', /DISTRIB_RELEASE='([^']*)'/)?.[1];
@@ -50,20 +49,12 @@ function tail(path) {
 	return out;
 }
 
-function job() {
-	const raw = readfile(`${DIR}/job.json`);
-	return raw ? json(raw) : null;
-}
-
-function running() {
-	const pid = trim(readfile(`${DIR}/pid`) ?? '');
-	return !access(`${DIR}/exit`) && !!match(pid, /^[0-9]+$/) && index(readfile(`/proc/${pid}/cmdline`) ?? '', DIR) >= 0;
-}
+const job = () => util.read_json(`${DIR}/job.json`);
+const running = () => util.job_running(DIR);
 
 // Branches and their newest release, from the last check's owut dump.
 function branches() {
-	const raw = readfile(`${DIR}/dump.json`);
-	const rel = raw ? json(raw)?.release : null;
+	const rel = util.read_json(`${DIR}/dump.json`)?.release;
 	if (!rel?.branches)
 		return null;
 	const out = {};

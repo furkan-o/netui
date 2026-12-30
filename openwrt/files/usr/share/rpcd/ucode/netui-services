@@ -40,9 +40,11 @@
 
 'use strict';
 
-import { readfile, writefile, mkdir, access, unlink, popen, open, lsdir } from 'fs';
+import { readfile, writefile, mkdir, access, unlink, open, lsdir } from 'fs';
 import { cursor } from 'uci';
 import { connect } from 'ubus';
+
+const util = require('netui.util');
 
 // One call on a connection of its own, closed again. ucode's ubus module
 // (since 2026-10) frees a connection only on disconnect(): without it rpcd
@@ -66,39 +68,10 @@ const USBWAN = '/etc/hotplug.d/net/30-netui-usbwan';
 const STANDBY = '/etc/hotplug.d/iface/30-netui-standby';
 
 const MAX_PIPE_BYTES = 524288;
-
-function sh(cmd, max_bytes) {
-	const p = popen(cmd);
-	if (!p)
-		return '';
-	const limit = max_bytes ?? MAX_PIPE_BYTES;
-	let out = '';
-	while (length(out) < limit) {
-		const want = limit - length(out);
-		const chunk = p.read(want < 65536 ? want : 65536);
-		if (!length(chunk))
-			break;
-		out += chunk;
-	}
-	p.close();
-	return out;
-}
-
-function parse(s) {
-	try {
-		return length(s) ? json(s) : null;
-	}
-	catch (e) {
-		return null;
-	}
-}
-
+const sh = (cmd, max_bytes) => util.sh_raw(cmd, max_bytes ?? MAX_PIPE_BYTES) ?? '';
+const parse = util.parse_json;
 const num = (v) => v == null || v == 'null' ? null : +v;
-
-function running(name) {
-	const pid = trim(readfile(`${RUN}/${name}.pid`) ?? '');
-	return !access(`${RUN}/${name}.exit`) && !!match(pid, /^[0-9]+$/) && index(readfile(`/proc/${pid}/cmdline`) ?? '', `${RUN}/${name}.sh`) >= 0;
-}
+const running = (name) => !access(`${RUN}/${name}.exit`) && util.job_running(RUN, `${RUN}/${name}.sh`, `${RUN}/${name}.pid`);
 
 // Run a command in the background, recording its pid and exit code.
 function spawn(name, cmd) {

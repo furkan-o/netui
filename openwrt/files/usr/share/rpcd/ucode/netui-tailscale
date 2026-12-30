@@ -23,6 +23,7 @@
 import { readfile, writefile, mkdir, access, unlink } from 'fs';
 
 const ts = require('netui.tailscale');
+const util = require('netui.util');
 const CLI = ts.CLI;
 const DIR = '/var/run/netui-tailscale';
 const run = ts.run;
@@ -35,10 +36,7 @@ echo $$ > ${DIR}/pid
 exec ucode -e 'exit(require("netui.tailscale").login())'
 `;
 
-function loggingIn() {
-	const pid = trim(readfile(`${DIR}/pid`) ?? '');
-	return !!match(pid, /^[0-9]+$/) && index(readfile(`/proc/${pid}/cmdline`) ?? '', DIR) >= 0;
-}
+const loggingIn = () => util.job_running(DIR, DIR, `${DIR}/pid`);
 
 // Viewers read status too: leave out the node's persisted state (its keys)
 // and anything else that looks like a credential, recursively.

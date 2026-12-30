@@ -72,7 +72,7 @@ define Package/netui/install
 	$(INSTALL_DIR) $(1)/usr/share/netui
 	$(INSTALL_DATA) ./files/usr/share/netui/limits.sh ./files/usr/share/netui/update-agent.sh $(1)/usr/share/netui/
 	$(INSTALL_DIR) $(1)/usr/share/ucode/netui
-	$(INSTALL_DATA) ./files/usr/share/ucode/netui/crypt.uc ./files/usr/share/ucode/netui/conntrack.uc ./files/usr/share/ucode/netui/bridge.uc ./files/usr/share/ucode/netui/tailscale.uc $(1)/usr/share/ucode/netui/
+	$(INSTALL_DATA) ./files/usr/share/ucode/netui/util.uc ./files/usr/share/ucode/netui/crypt.uc ./files/usr/share/ucode/netui/conntrack.uc ./files/usr/share/ucode/netui/bridge.uc ./files/usr/share/ucode/netui/tailscale.uc $(1)/usr/share/ucode/netui/
 	$(INSTALL_DIR) $(1)/lib/upgrade/keep.d
 	$(INSTALL_DATA) ./files/lib/upgrade/keep.d/netui $(1)/lib/upgrade/keep.d/
 	$(INSTALL_DATA) ./files/lib/upgrade/netui.sh $(1)/lib/upgrade/
@@ -171,7 +171,7 @@ define Package/netui-agent/install
 	$(INSTALL_DATA) ./files/usr/share/rpcd/ucode/netui-firmware ./files/usr/share/rpcd/ucode/netui-packages $(1)/usr/share/rpcd/ucode/
 	# Password hashes made in ucode and the bridge table (shared with the gateway package).
 	$(INSTALL_DIR) $(1)/usr/share/ucode/netui
-	$(INSTALL_DATA) ./files/usr/share/ucode/netui/crypt.uc ./files/usr/share/ucode/netui/bridge.uc $(1)/usr/share/ucode/netui/
+	$(INSTALL_DATA) ./files/usr/share/ucode/netui/util.uc ./files/usr/share/ucode/netui/crypt.uc ./files/usr/share/ucode/netui/bridge.uc $(1)/usr/share/ucode/netui/
 	$(INSTALL_DIR) $(1)/lib/upgrade/keep.d
 	$(INSTALL_DATA) ./agent/files/lib/upgrade/keep.d/netui-agent $(1)/lib/upgrade/keep.d/
 	$(INSTALL_DATA) ./agent/files/lib/upgrade/netui-agent.sh $(1)/lib/upgrade/

@@ -19,9 +19,11 @@
 
 'use strict';
 
-import { readfile, writefile, mkdir, unlink, chmod, popen, lsdir, access, rename, stat } from 'fs';
+import { readfile, writefile, mkdir, unlink, chmod, lsdir, access, rename, stat } from 'fs';
 import { cursor } from 'uci';
 import { connect } from 'ubus';
+
+const util = require('netui.util');
 
 // One call on a connection of its own, closed again. ucode's ubus module
 // (since 2026-10) frees a connection only on disconnect(): without it rpcd
@@ -59,55 +61,13 @@ const ALLOWED = {
 	'netui.packages': ['status', 'install', 'remove'],
 };
 
-function shellquote(s) {
-	return `'${replace(s, "'", "'\\''")}'`;
-}
-
-const MAX_PIPE_BYTES = 1048576;
-
-function sh(cmd, max_bytes) {
-	const p = popen(cmd);
-	if (!p)
-		return '';
-	const limit = max_bytes ?? MAX_PIPE_BYTES;
-	let out = '';
-	while (length(out) < limit) {
-		const want = limit - length(out);
-		const chunk = p.read(want < 65536 ? want : 65536);
-		if (!length(chunk))
-			break;
-		out += chunk;
-	}
-	p.close();
-	return trim(out);
-}
-
-function write_atomic(path, text, mode) {
-	const tmp = `${path}.new`;
-	writefile(tmp, '');
-	if (mode != null)
-		chmod(tmp, mode);
-	const wrote = writefile(tmp, text);
-	if (wrote == null || wrote != length(text)) {
-		unlink(tmp);
-		return false;
-	}
-	if (!rename(tmp, path)) {
-		unlink(tmp);
-		return false;
-	}
-	return true;
-}
+const shellquote = util.shellquote;
+const sh = util.sh;
+const write_atomic = util.write_atomic;
 
 function load_registry() {
-	try {
-		const raw = readfile(REGISTRY);
-		const parsed = raw ? json(raw) : { devices: {} };
-		return type(parsed) == 'object' ? parsed : { devices: {} };
-	}
-	catch (e) {
-		return { devices: {} };
-	}
+	const parsed = util.read_json(REGISTRY, { devices: {} });
+	return type(parsed) == 'object' ? parsed : { devices: {} };
 }
 
 function save_registry(reg) {
@@ -126,14 +86,8 @@ function approval_changed() {
 }
 
 function sessions() {
-	try {
-		const raw = readfile(`${RUN}/sessions.json`);
-		const parsed = raw ? json(raw) : {};
-		return type(parsed) == 'object' ? parsed : {};
-	}
-	catch (e) {
-		return {};
-	}
+	const parsed = util.read_json(`${RUN}/sessions.json`, {});
+	return type(parsed) == 'object' ? parsed : {};
 }
 
 // { mac: { sid, ip } }: a session and the address that proved it is that
@@ -144,18 +98,11 @@ function save_sessions(s) {
 }
 
 // Whatever answers on port 80 may not be rpcd: a bad reply is no reply.
-function parse(s) {
-	try {
-		return length(s) ? json(s) : null;
-	}
-	catch (e) {
-		return null;
-	}
-}
+const parse = util.parse_json;
 
 function random_secret(n) {
-	const s = sh(`tr -dc 'A-Za-z0-9' </dev/urandom | head -c ${n}`);
-	if (length(s) != n)
+	const s = util.random_alnum(n);
+	if (s == null)
 		die('could not read random bytes');
 	return s;
 }

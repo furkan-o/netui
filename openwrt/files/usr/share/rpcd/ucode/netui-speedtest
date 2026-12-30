@@ -18,7 +18,9 @@
 
 'use strict';
 
-import { readfile, writefile, mkdir, access, unlink, rename } from 'fs';
+import { readfile, writefile, mkdir, access, unlink } from 'fs';
+
+const util = require('netui.util');
 
 const DIR = '/var/run/netui-speedtest';
 const HISTORY = '/etc/netui/speedtest.json';
@@ -98,23 +100,9 @@ function ping_at(file, q) {
 	return ms[lo] + (ms[hi] - ms[lo]) * (i - lo);
 }
 
-function parse(s) {
-	try {
-		return length(s) ? json(s) : null;
-	}
-	catch (e) {
-		return null;
-	}
-}
-
-function history() {
-	return parse(readfile(HISTORY)) ?? [];
-}
-
-function running() {
-	const pid = trim(readfile(`${DIR}/pid`) ?? '');
-	return !access(`${DIR}/exit`) && !!match(pid, /^[0-9]+$/) && index(readfile(`/proc/${pid}/cmdline`) ?? '', DIR) >= 0;
-}
+const parse = util.parse_json;
+const history = () => parse(readfile(HISTORY)) ?? [];
+const running = () => util.job_running(DIR);
 
 // Move a finished run into the history (once), or report why it failed.
 function collect() {
@@ -146,8 +134,7 @@ function collect() {
 		server: r.server?.sponsor ? `${r.server.sponsor} (${r.server.name})` : r.server?.name,
 	});
 	mkdir('/etc/netui', 0700);
-	writefile(`${HISTORY}.new`, sprintf('%J\n', slice(h, 0, KEEP)));
-	rename(`${HISTORY}.new`, HISTORY);
+	util.write_atomic(HISTORY, sprintf('%J\n', slice(h, 0, KEEP)), 0600);
 	return null;
 }
 

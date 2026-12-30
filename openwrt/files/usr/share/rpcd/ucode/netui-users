@@ -34,9 +34,8 @@ const ROLES = {
 	viewer: { read: ['netui-viewer'], write: [] },
 };
 
-function shellquote(s) {
-	return `'${replace(s, "'", "'\\''")}'`;
-}
+const util = require('netui.util');
+const shellquote = util.shellquote;
 
 function lists(v) {
 	return type(v) == 'array' ? v : v ? split(v, /\s+/) : [];

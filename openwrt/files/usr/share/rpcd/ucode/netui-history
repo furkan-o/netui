@@ -24,7 +24,9 @@
 'use strict';
 
 import { cursor } from 'uci';
-import { readfile, writefile, rename, unlink, mkdir, stat, lsdir, access, chmod, popen } from 'fs';
+import { readfile, writefile, mkdir, unlink, access, stat, lsdir, popen } from 'fs';
+
+const util = require('netui.util');
 
 const DIR = '/etc/netui/history';
 const BLOBS = `${DIR}/blobs`;
@@ -60,9 +62,7 @@ function hash(text) {
 }
 
 function save(path, text) {
-	if (!writefile(`${path}.tmp`, text))
-		return false;
-	return rename(`${path}.tmp`, path);
+	return util.write_atomic(path, text, 0o600);
 }
 
 function ensure_dirs() {
@@ -72,7 +72,7 @@ function ensure_dirs() {
 }
 
 function load_index() {
-	const j = json(readfile(INDEX) ?? '{}') ?? {};
+	const j = util.read_json(INDEX, {}) ?? {};
 	return { next: +j.next || 1, entries: type(j.entries) == 'array' ? j.entries : [] };
 }
 
@@ -87,7 +87,7 @@ function put_blob(cfg) {
 }
 
 function get_blob(h) {
-	return h && match(h, /^[0-9a-f]+$/) ? json(readfile(`${BLOBS}/${h}.json`) ?? 'null') : null;
+	return h && match(h, /^[0-9a-f]+$/) ? util.read_json(`${BLOBS}/${h}.json`) : null;
 }
 
 /** The newest recorded state of each package: blob name. */
@@ -167,10 +167,7 @@ const methods = {
 				save(INDEX, sprintf('%J', idx));
 			}
 			mkdir(PENDING_DIR, 0o700);
-			unlink(PENDING);
-			writefile(PENDING, '');
-			chmod(PENDING, 0o600);
-			writefile(PENDING, sprintf('%J', { time: time(), packages: before }));
+			util.write_atomic(PENDING, sprintf('%J', { time: time(), packages: before }), 0o600);
 			return { result: true };
 		}
 	},
@@ -178,7 +175,7 @@ const methods = {
 	record: {
 		args: { user: 'user', page: 'page' },
 		call: function(request) {
-			const pending = json(readfile(PENDING) ?? 'null');
+			const pending = util.read_json(PENDING);
 			unlink(PENDING);
 			if (!pending || time() - pending.time > PENDING_TTL)
 				return { error: 'nothing to record' };
