@@ -14,13 +14,35 @@ export function isHostname(v: string): boolean {
   return v.replace(/\.$/, '').split('.').every((l) => HOST_LABEL.test(l));
 }
 
-/** Loose IPv6 check: hex groups and colons, at most one "::". */
+/** Strict IPv6 address check (supports compressed "::" and dotted-quad tail, rejects stray single colons). */
 export function isIPv6(v: string): boolean {
-  if (!/^[0-9a-f:]+$/i.test(v) || !v.includes(':')) return false;
-  const dbl = v.split('::').length - 1;
-  if (dbl > 1) return false;
-  const groups = v.split(':').filter(Boolean);
-  return groups.every((g) => g.length <= 4) && (dbl ? groups.length < 8 : groups.length === 8);
+  if (!/^[0-9a-f:.]+$/i.test(v) || !v.includes(':') || v.includes(':::')) return false;
+  const halves = v.split('::');
+  if (halves.length > 2) return false;
+  const checkSide = (side: string): number | null => {
+    if (!side) return 0;
+    const parts = side.split(':');
+    let count = 0;
+    for (let i = 0; i < parts.length; i++) {
+      const p = parts[i]!;
+      if (!p) return null;
+      if (p.includes('.')) {
+        if (i !== parts.length - 1 || !isIPv4(p)) return null;
+        count += 2;
+      } else if (/^[0-9a-f]{1,4}$/i.test(p)) {
+        count += 1;
+      } else {
+        return null;
+      }
+    }
+    return count;
+  };
+  const left = checkSide(halves[0]!);
+  if (left === null) return false;
+  if (halves.length === 1) return left === 8;
+  const right = checkSide(halves[1]!);
+  if (right === null) return false;
+  return left + right < 8;
 }
 
 export const isIP = (v: string) => isIPv4(v) || isIPv6(v);

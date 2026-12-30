@@ -3,6 +3,7 @@ import { bool, diffSection, list, sectionsOfType, str, type UciOp } from '../api
 import { inSubnet, ipv4Scope, isIPv4, netmaskToPrefix, parseCidr } from '../lib/ip';
 import { normalizeMac } from '../lib/mac';
 import { wanNetworks, writeAddress, type AddressForm } from './network';
+import { isIP } from './dns';
 
 // The primary WAN: the UCI interface (usually "wan"), its IPv6 sibling
 // ("wan6"), the port's `config device` section (MAC override) and the
@@ -174,7 +175,7 @@ export function validateWan(d: WanDraft, w: Wan): Partial<Record<keyof WanDraft,
     if (!d.password && !(w.proto === 'pppoe' && w.hasPassword)) e.password = 'Enter the password from your ISP.';
   }
   if (!d.autoDns || d.proto === 'static') {
-    const bad = splitList(d.dns).find((x) => !isIPv4(x) && !/^[0-9a-f:]+$/i.test(x));
+    const bad = splitList(d.dns).find((x) => !isIP(x));
     if (bad) e.dns = `${bad} is not an IP address.`;
     else if (d.proto !== 'static' && splitList(d.dns).length === 0) e.dns = 'Enter at least one DNS server.';
   }

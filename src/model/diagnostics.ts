@@ -4,6 +4,7 @@
 
 import type { FileExecResult as ExecResult } from '../api/types';
 import { isIPv4 } from '../lib/ip';
+import { isIPv6 } from './dns';
 
 /**
  * A host name or IP address the tools may be pointed at. Leading dashes,
@@ -11,8 +12,7 @@ import { isIPv4 } from '../lib/ip';
  */
 export function isTarget(v: string): boolean {
   const s = v.trim();
-  if (isIPv4(s)) return true;
-  if (/^[0-9a-f:.]+$/i.test(s) && s.includes(':')) return true;
+  if (isIPv4(s) || isIPv6(s)) return true;
   return /^(?=.{1,253}$)[a-z0-9_]([a-z0-9_-]{0,62})(\.[a-z0-9_]([a-z0-9_-]{0,62}))*\.?$/i.test(s);
 }
 

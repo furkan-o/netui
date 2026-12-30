@@ -32,6 +32,7 @@ import { bool, diffSection, list, sectionsOfType, str, type UciOp } from '../api
 import { formatIPv4, hostAt, hostOffset, inSubnet, isIPv4, networkAddress, parseCidr, parseIPv4 } from '../lib/ip';
 import { findUplink, wanZoneName, type Subnet } from './network';
 import { dmzFollowOps } from './firewall';
+import { isIP, isIPv6 } from './dns';
 
 export const DEFAULT_PORT = 51820;
 /** WireGuard's default MTU; `ip link add type wireguard` uses it. */
@@ -298,8 +299,7 @@ const HOSTNAME = /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)(\.[a-z0-9](
 
 export function isEndpointHost(v: string): boolean {
   const s = v.trim();
-  if (isIPv4(s)) return true;
-  if (/^[0-9a-f:]+$/i.test(s) && s.includes(':')) return true;
+  if (isIPv4(s) || isIPv6(s)) return true;
   return HOSTNAME.test(s) && !/^[\d.]+$/.test(s);
 }
 
@@ -392,7 +392,7 @@ function validateCommon(
     if (clash) e.port = clash;
   }
   const dns = parseDnsList(d.dns);
-  if (dns.some((x) => !isIPv4(x) && !/^[0-9a-f:]+$/i.test(x))) e.dns = 'IP addresses, separated by commas.';
+  if (dns.some((x) => !isIP(x))) e.dns = 'IP addresses, separated by commas.';
   if (!d.endpoint.trim()) e.endpoint = 'Enter the public hostname or IP address clients connect to.';
   else if (!isEndpointHost(d.endpoint)) e.endpoint = 'A hostname or IP address, without a port.';
   return e;

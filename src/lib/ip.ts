@@ -41,7 +41,9 @@ export function netmaskToPrefix(mask: string): number | null {
 
 /** Parse "192.168.1.1/24" or ("192.168.1.1", "255.255.255.0") into address + prefix. */
 export function parseCidr(value: string, netmask?: string): { address: string; prefix: number } | null {
-  const [addr, len] = value.trim().split('/');
+  const parts = value.trim().split('/');
+  if (parts.length > 2) return null;
+  const [addr, len] = parts;
   if (!addr || parseIPv4(addr) === null) return null;
   let prefix: number | null = 32;
   if (len !== undefined) prefix = /^\d{1,2}$/.test(len) && Number(len) <= 32 ? Number(len) : null;
@@ -49,19 +51,24 @@ export function parseCidr(value: string, netmask?: string): { address: string; p
   return prefix === null ? null : { address: addr, prefix };
 }
 
+function prefixMask(prefix: number): number | null {
+  if (!Number.isInteger(prefix) || prefix < 0 || prefix > 32) return null;
+  return prefix === 0 ? 0 : (0xffffffff << (32 - prefix)) >>> 0;
+}
+
 export function inSubnet(ip: string, network: string, prefix: number): boolean {
   const a = parseIPv4(ip);
   const b = parseIPv4(network);
-  if (a === null || b === null) return false;
-  const mask = prefix === 0 ? 0 : (0xffffffff << (32 - prefix)) >>> 0;
+  const mask = prefixMask(prefix);
+  if (a === null || b === null || mask === null) return false;
   return ((a & mask) >>> 0) === ((b & mask) >>> 0);
 }
 
 /** Network address of ip/prefix: ("10.0.1.7", 24) -> "10.0.1.0". */
 export function networkAddress(ip: string, prefix: number): string | null {
   const a = parseIPv4(ip);
-  if (a === null) return null;
-  const mask = prefix === 0 ? 0 : (0xffffffff << (32 - prefix)) >>> 0;
+  const mask = prefixMask(prefix);
+  if (a === null || mask === null) return null;
   return formatIPv4((a & mask) >>> 0);
 }
 

@@ -37,9 +37,13 @@ export function normalizeDnsSettings(dhcp: UciConfig): DnsSettings | undefined {
   };
 }
 
-/** Upstream server: an IP with an optional #port. */
+/** Upstream server: an IP with optional #port and optional @interface. */
 function isUpstream(v: string): boolean {
-  const [ip, port, ...rest] = v.split('#');
+  const atParts = v.split('@');
+  if (atParts.length > 2) return false;
+  const [addrPort, iface] = atParts;
+  if (iface !== undefined && !/^[A-Za-z0-9_.-]{1,15}$/.test(iface)) return false;
+  const [ip, port, ...rest] = (addrPort ?? '').split('#');
   if (rest.length || !ip || !isIP(ip)) return false;
   return port === undefined || (/^\d{1,5}$/.test(port) && Number(port) <= 65535);
 }
