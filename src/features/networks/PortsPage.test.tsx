@@ -154,7 +154,7 @@ describe('Ports of an access point', () => {
     ]);
     await waitFor(() => expect(relayed('uci', 'confirm').length).toBe(1), { timeout: 5000 });
     // Then the plugin copies the WiFi, IoT's included.
-    await waitFor(() => expect(plugin('sync')).toEqual([{ mac: recorded.device.mac }]));
+    await waitFor(() => expect(plugin('sync')).toEqual([{ mac: recorded.device.mac, async: true }]));
 
     // The gateway's mesh predates its IoT network.
     const mesh = await screen.findByText(/The wireless mesh does not carry IoT \(10\)/);
@@ -162,7 +162,7 @@ describe('Ports of an access point', () => {
     await applyReviewed();
     expect(router.configs.wireless!.netui_mesh!.network_vlan).toEqual(['10:t']);
     // A WiFi change: every access point follows.
-    await waitFor(() => expect(plugin('sync')).toEqual([{ mac: recorded.device.mac }, {}]), { timeout: 8000 });
+    await waitFor(() => expect(plugin('sync')).toEqual([{ mac: recorded.device.mac, async: true }, { async: true }]), { timeout: 8000 });
   }, 20_000);
 
   it('moves a port of an access point onto IoT, reviewed and confirmed like on the gateway', async () => {
