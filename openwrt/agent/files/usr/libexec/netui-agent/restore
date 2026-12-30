@@ -45,42 +45,12 @@ for f in crt key; do
 	fi
 done
 
-# The gateway's SSH key (see gateway-key, which may be gone by now): the
-# other keys stay, and a file left empty goes.
-keys=/etc/dropbear/authorized_keys
-mark='^ssh-ed25519 [A-Za-z0-9+/]+=* netui-gateway[[:space:]]*$'
-target="$keys"
-linked=
-if [ -L "$keys" ]; then
-	linked=1
-	target=$(readlink -f "$keys" 2>/dev/null) || target=
-fi
-if [ -n "$target" ] && [ -f "$target" ] && grep -q -E "$mark" "$target"; then
-	umask 077
-	lock=/var/run/netui-gateway-key.lock
-	i=0
-	while ! mkdir "$lock" 2>/dev/null; do
-		i=$((i + 1))
-		[ "$i" -ge 20 ] && break
-		sleep 1
-	done
-	if [ "$i" -lt 20 ]; then
-		tmp="$target.netui.$$"
-		left=$(grep -c -v -E "$mark" "$target")
-		grep -v -E "$mark" "$target" >"$tmp"
-		if [ -s "$tmp" ] && [ -n "$(tail -c 1 "$tmp")" ]; then
-			printf '\n' >>"$tmp"
-		fi
-		if [ -z "$left" ] || [ "$(wc -l <"$tmp")" != "$left" ]; then
-			# Not read or not written out whole (a full disk): the file stays as it is.
-			rm -f "$tmp"
-		elif [ "$left" -eq 0 ] && [ -z "$linked" ]; then
-			rm -f "$tmp" "$target"
-		else
-			chmod 600 "$tmp" && mv -f "$tmp" "$target"
-		fi
-		rmdir "$lock" 2>/dev/null
-	fi
+# The gateway's SSH key (using the saved or installed shared helper).
+helper="$dir/authorized-keys.sh"
+[ -f "$helper" ] || helper=/usr/libexec/netui-agent/authorized-keys.sh
+if [ -f "$helper" ]; then
+	. "$helper"
+	netui_update_authorized_keys ''
 fi
 
 if [ -f "$dir/firewall-enabled" ]; then

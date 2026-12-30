@@ -46,6 +46,7 @@ save() {
 	done
 	/etc/init.d/firewall enabled 2>/dev/null && : >"$tmp/firewall-enabled"
 	cp /usr/libexec/netui-agent/restore "$tmp/restore.sh"
+	cp /usr/libexec/netui-agent/authorized-keys.sh "$tmp/authorized-keys.sh"
 	date +%s >"$tmp/saved-at"
 	rm -rf "$BEFORE"
 	mv "$tmp" "$BEFORE"

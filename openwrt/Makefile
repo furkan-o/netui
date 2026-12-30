@@ -167,6 +167,7 @@ define Package/netui-agent/install
 	$(INSTALL_DIR) $(1)/usr/sbin $(1)/usr/libexec/netui-agent
 	$(INSTALL_BIN) ./agent/files/usr/sbin/netui-agent $(1)/usr/sbin/
 	$(INSTALL_BIN) ./agent/files/usr/libexec/netui-agent/access-point ./agent/files/usr/libexec/netui-agent/restore ./agent/files/usr/libexec/netui-agent/monitor ./agent/files/usr/libexec/netui-agent/gateway-key $(1)/usr/libexec/netui-agent/
+	$(INSTALL_DATA) ./agent/files/usr/libexec/netui-agent/authorized-keys.sh $(1)/usr/libexec/netui-agent/
 	# Same firmware plugin as the gateway's; the gateway relays to it.
 	$(INSTALL_DATA) ./files/usr/share/rpcd/ucode/netui-firmware ./files/usr/share/rpcd/ucode/netui-packages $(1)/usr/share/rpcd/ucode/
 	# Password hashes made in ucode and the bridge table (shared with the gateway package).
@@ -184,8 +185,18 @@ if [ -z "$${IPKG_INSTROOT}" ]; then
 	# The copy of restore.sh kept with the settings from before adoption: this
 	# version's, which also takes the gateway's SSH key out.
 	[ -f /etc/netui-agent/before/restore.sh ] && cp /usr/libexec/netui-agent/restore /etc/netui-agent/before/restore.sh
+	[ -f /etc/netui-agent/before/restore.sh ] && cp /usr/libexec/netui-agent/authorized-keys.sh /etc/netui-agent/before/authorized-keys.sh
 	[ -f /etc/netui-agent/adopted.json ] || echo "netui-agent: run 'netui-agent prepare', then adopt this router from the gateway's Devices page"
 fi
+exit 0
+endef
+
+# Remove the gateway's SSH key using the shared helper before package files go.
+define Package/netui-agent/prerm
+#!/bin/sh
+[ -n "$${IPKG_INSTROOT}" ] && exit 0
+[ "$$1" = upgrade ] && exit 0
+[ -x /usr/libexec/netui-agent/gateway-key ] && /usr/libexec/netui-agent/gateway-key remove 2>/dev/null
 exit 0
 endef
 
@@ -199,41 +210,6 @@ define Package/netui-agent/postrm
 # opkg runs the old package's postrm when it upgrades: nothing is removed.
 [ "$$1" = upgrade ] && exit 0
 /etc/init.d/rpcd restart
-# The gateway's SSH key among root's authorized keys (the gateway signed in
-# with it to update this package): it goes with the package.
-keys=/etc/dropbear/authorized_keys
-mark='^ssh-ed25519 [A-Za-z0-9+/]+=* netui-gateway[[:space:]]*$$'
-target="$$keys"
-linked=
-if [ -L "$$keys" ]; then
-	linked=1
-	target=$$(readlink -f "$$keys" 2>/dev/null) || target=
-fi
-if [ -n "$$target" ] && [ -f "$$target" ] && grep -q -E "$$mark" "$$target"; then
-	umask 077
-	lock=/var/run/netui-gateway-key.lock
-	i=0
-	while ! mkdir "$$lock" 2>/dev/null; do
-		i=$$((i + 1))
-		[ "$$i" -ge 20 ] && break
-		sleep 1
-	done
-	tmp="$$target.netui.$$$$"
-	left=$$(grep -c -v -E "$$mark" "$$target")
-	grep -v -E "$$mark" "$$target" >"$$tmp"
-	if [ -s "$$tmp" ] && [ -n "$$(tail -c 1 "$$tmp")" ]; then
-		printf '\n' >>"$$tmp"
-	fi
-	if [ -z "$$left" ] || [ "$$(wc -l <"$$tmp")" != "$$left" ]; then
-		# Not read or not written out whole (a full disk): the file stays as it is.
-		rm -f "$$tmp"
-	elif [ "$$left" -eq 0 ] && [ -z "$$linked" ]; then
-		rm -f "$$tmp" "$$target"
-	else
-		chmod 600 "$$tmp" && mv -f "$$tmp" "$$target"
-	fi
-	rmdir "$$lock" 2>/dev/null
-fi
 if [ -f /etc/netui-agent/monitor/undo.sh ]; then
 	echo "netui-agent: a netui gateway monitored this router (monitoring changed none of its settings)."
 	echo "  To remove the gateway's login (and its web certificate, if it made one):"
