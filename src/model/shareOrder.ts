@@ -10,7 +10,7 @@ import type { UciConfig, UciValue } from '../api/types';
 import { sectionsOfType, type UciOp } from '../api/uci';
 
 export const SHARE_SECTION = /^netui_share_(cast|print|files|all)_\d+$/;
-const VPN_PASS_ORDER = ['netui_vpnclient_pass', 'netui_vpnclient_pass4', 'netui_vpnclient_pass6', 'netui_vpnclient_nov6', 'netui_vpnclient_kill'];
+const VPN_PASS_ORDER = ['netui_vpnclient_pass', 'netui_vpnclient_pass4', 'netui_vpnclient_pass6', 'netui_vpnclient_nov6', 'netui_vpnclient_kill', 'netui_vpnclient_kill_ip'];
 const VPN_PASS_SECTION = /^netui_vpnclient_pass(4|6)?$/;
 
 /**

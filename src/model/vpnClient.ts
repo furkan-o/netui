@@ -580,8 +580,9 @@ function modeSections(d: ClientDraft, ipv6: boolean, firewall: UciConfig, dns: s
     };
   }
 
-  // Chosen devices by MAC (also their IPv6); without a known MAC by address (IPv4 only).
+  // Chosen devices by MAC (also their IPv6); devices without a known MAC by IPv4 address.
   const macs = d.devices.map((x) => x.mac).filter((m): m is string => !!m);
+  const noMacIps = d.devices.filter((x) => !x.mac).map((x) => x.ip);
   const chosen = (values: Record<string, UciValue>) => {
     if (d.mode !== 'some') return values;
     if (macs.length === d.devices.length) return { ...values, src_mac: macs };
@@ -620,16 +621,20 @@ function modeSections(d: ClientDraft, ipv6: boolean, firewall: UciConfig, dns: s
   }
 
   if (d.killSwitch) {
-    const values: Record<string, UciValue> = {
+    const base: Record<string, UciValue> = {
       name: 'netui: VPN kill switch',
       src: lan,
       dest: wan,
       proto: 'all',
       target: 'REJECT',
+      ...off,
     };
-    Object.assign(values, chosen({}));
-    if (!d.enabled) values.enabled = '0';
-    out[clientSection.kill] = { config: 'firewall', type: 'rule', values, after: pass };
+    if (d.mode === 'some' && macs.length > 0 && noMacIps.length > 0) {
+      out[clientSection.kill] = { config: 'firewall', type: 'rule', values: { ...base, src_mac: macs }, after: pass };
+      out['netui_vpnclient_kill_ip'] = { config: 'firewall', type: 'rule', values: { ...base, src_ip: noMacIps }, after: pass };
+    } else {
+      out[clientSection.kill] = { config: 'firewall', type: 'rule', values: { ...base, ...chosen({}) }, after: pass };
+    }
   }
 
   const past = (name: string, family: 'ipv4' | 'ipv6', set: string) => {

@@ -308,6 +308,18 @@ describe('VPN client config', () => {
     // A device whose MAC is unknown cannot be matched for IPv6.
     const noMac = staged(c, createClientOps(conf(), { ...d, devices: [{ ip: '192.168.1.201' }] }, c));
     expect(noMac.firewall.netui_vpnclient_nov6).toBeUndefined();
+    // Mixed list: MAC-known devices keep src_mac matching in kill + nov6; MAC-less device gets a separate src_ip kill rule.
+    const mixed = staged(
+      c,
+      createClientOps(
+        conf(),
+        { ...d, killSwitch: true, devices: [{ ip: '192.168.1.201', mac: '02:42:c0:a8:01:c9' }, { ip: '192.168.1.202' }] },
+        c,
+      ),
+    );
+    expect(mixed.firewall.netui_vpnclient_nov6!.src_mac).toEqual(['02:42:c0:a8:01:c9']);
+    expect(mixed.firewall.netui_vpnclient_kill!.src_mac).toEqual(['02:42:c0:a8:01:c9']);
+    expect(mixed.firewall.netui_vpnclient_kill_ip!.src_ip).toEqual(['192.168.1.202']);
   });
 
   it('lets skipped traffic past the kill switch, which stays after those rules', () => {
