@@ -280,6 +280,22 @@ function password_hash(password) {
 	return match(hash, /^\$/) ? hash : null;
 }
 
+const RESERVED_LOGINS = { root: true, netui: true };
+
+// Refuse overwriting reserved logins or unrelated rpcd accounts.
+function can_use_login(username) {
+	if (RESERVED_LOGINS[username])
+		return false;
+	const existing = cursor().get_all('rpcd', username);
+	if (!existing)
+		return true;
+	if (adopted()?.username == username)
+		return true;
+	const list = (v) => type(v) == 'array' ? v : v == null ? [] : [v];
+	const groups = [...list(existing.read), ...list(existing.write)];
+	return length(groups) > 0 && !length(filter(groups, (g) => g != 'netui-agent' && g != 'netui-agent-monitor'));
+}
+
 // The gateway's rpcd login, holding only `group` (and replacing any it had).
 function set_login(username, hash, group) {
 	const uci = cursor();
@@ -376,6 +392,8 @@ const methods = {
 			if (!match(a.username, /^[a-z0-9_]{1,32}$/) || length(a.password) < 16 || !length(a.gateway) ||
 			    (length(a.key ?? '') && !match(a.key, KEY)))
 				return { error: 'invalid arguments' };
+			if (!can_use_login(a.username))
+				return { error: 'that login name is already in use' };
 
 			const hash = password_hash(a.password);
 			if (!hash)
@@ -443,6 +461,8 @@ const methods = {
 			const a = request.args;
 			if (!match(a.username, /^[a-z0-9_]{1,32}$/) || length(a.password) < 16 || !length(a.gateway) || !match(a.key ?? '', KEY))
 				return { error: 'invalid arguments' };
+			if (!can_use_login(a.username))
+				return { error: 'that login name is already in use' };
 			const hash = password_hash(a.password);
 			if (!hash)
 				return { error: 'could not hash the password' };
