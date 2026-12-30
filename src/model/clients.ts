@@ -480,7 +480,14 @@ export function validateClientSettings(
 export function clientSettingsOps(s: ClientSettings, c: Client, dhcp: UciConfig): UciOp[] {
   const values = { name: s.alias, ip: s.fixedIp ? s.ip : '' };
   const r = c.reservation;
-  if (!s.alias && !s.fixedIp) return r ? [{ op: 'delete', config: 'dhcp', section: r.section }] : [];
+  if (!s.alias && !s.fixedIp) {
+    if (!r) return [];
+    const sec = dhcp[r.section];
+    const hasOthers =
+      !!sec &&
+      (list(sec.mac).length > 1 || Object.keys(sec).some((k) => !k.startsWith('.') && k !== 'mac' && k !== 'name' && k !== 'ip'));
+    return hasOthers ? diffSection('dhcp', r.section, sec, values) : [{ op: 'delete', config: 'dhcp', section: r.section }];
+  }
   if (r) return diffSection('dhcp', r.section, dhcp[r.section], values);
   return [
     {

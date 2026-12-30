@@ -155,6 +155,20 @@ describe('client settings', () => {
     expect(clientSettingsOps({ alias: '', fixedIp: false, ip: '' }, laptop, dhcp)).toEqual([
       { op: 'delete', config: 'dhcp', section: 'cfg05fe63' },
     ]);
+    const extraDhcp = {
+      ...dhcp,
+      cfg05fe63: { ...dhcp.cfg05fe63!, hostid: '10', duid: '00010203' },
+    };
+    expect(clientSettingsOps({ alias: '', fixedIp: false, ip: '' }, laptop, extraDhcp)).toEqual([
+      { op: 'unset', config: 'dhcp', section: 'cfg05fe63', options: ['name', 'ip'] },
+    ]);
+    const sharedDhcp = {
+      ...dhcp,
+      cfg05fe63: { ...dhcp.cfg05fe63!, mac: [laptop.mac.toUpperCase(), other.mac.toUpperCase()] },
+    };
+    expect(clientSettingsOps({ alias: '', fixedIp: false, ip: '' }, laptop, sharedDhcp)).toEqual([
+      { op: 'unset', config: 'dhcp', section: 'cfg05fe63', options: ['name', 'ip'] },
+    ]);
   });
 
   it('adds a host section with the MAC as an uppercase list, as recorded', () => {
