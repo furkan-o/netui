@@ -173,7 +173,7 @@ const pin_of = (dev) => {
 // waited for minutes, and rpcd, which runs this plugin in its only thread,
 // with it: every call to the gateway stalled. BusyBox here has no timeout.
 // The watchdog writes nowhere, so popen does not wait for its sleep.
-const BOUNDED = 'bounded() { s=$1; shift; "$@" & p=$!; (sleep "$s"; kill $p) >/dev/null 2>&1 & w=$!; wait $p; r=$?; kill $w 2>/dev/null; return $r; }; ';
+const BOUNDED = 'bounded() { s=$1; shift; "$@" & p=$!; (sleep "$s" & sp=$!; trap \'kill $sp 2>/dev/null; exit\' TERM; wait $sp && kill $p) >/dev/null 2>&1 & w=$!; wait $p; r=$?; kill $w 2>/dev/null; wait $w 2>/dev/null; return $r; }; ';
 
 // The host to put in the URL for an access point at `ip`, so that its pinned
 // certificate names it. mbedtls from 3.6.8 on takes an address in a URL only
@@ -583,7 +583,7 @@ function update_of(dev) {
 	if (!length(exit)) {
 		const pid = trim(readfile(`${dir}/pid`) ?? '');
 		// Started a moment ago (no pid yet) or still there.
-		if (length(pid) ? access(`/proc/${pid}`) : time() - job.started < 15)
+		if (length(pid) ? (!!match(pid, /^[0-9]+$/) && index(readfile(`/proc/${pid}/cmdline`) ?? '', UPDATE_SH) >= 0) : time() - job.started < 15)
 			return { state: 'running', started: job.started };
 		return { state: 'failed', started: job.started, error: update_error(dev, job, null, dir) };
 	}

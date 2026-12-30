@@ -37,7 +37,7 @@ exec ucode -e 'exit(require("netui.tailscale").login())'
 
 function loggingIn() {
 	const pid = trim(readfile(`${DIR}/pid`) ?? '');
-	return length(pid) > 0 && !!access(`/proc/${pid}`);
+	return !!match(pid, /^[0-9]+$/) && index(readfile(`/proc/${pid}/cmdline`) ?? '', DIR) >= 0;
 }
 
 // Viewers read status too: leave out the node's persisted state (its keys)

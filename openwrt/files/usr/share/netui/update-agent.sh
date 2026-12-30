@@ -45,11 +45,12 @@ bounded() {
 	shift 2
 	"$@" <"$in" &
 	p=$!
-	(sleep "$s"; kill $p) >/dev/null 2>&1 &
+	(sleep "$s" & sp=$!; trap 'kill $sp 2>/dev/null; exit' TERM; wait $sp && kill $p) >/dev/null 2>&1 &
 	w=$!
 	wait $p
 	r=$?
 	kill $w 2>/dev/null
+	wait $w 2>/dev/null
 	return $r
 }
 

@@ -57,7 +57,7 @@ function job() {
 
 function running() {
 	const pid = trim(readfile(`${DIR}/pid`) ?? '');
-	return !access(`${DIR}/exit`) && length(pid) > 0 && !!access(`/proc/${pid}`);
+	return !access(`${DIR}/exit`) && !!match(pid, /^[0-9]+$/) && index(readfile(`/proc/${pid}/cmdline`) ?? '', DIR) >= 0;
 }
 
 // Branches and their newest release, from the last check's owut dump.

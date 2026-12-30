@@ -97,7 +97,7 @@ const num = (v) => v == null || v == 'null' ? null : +v;
 
 function running(name) {
 	const pid = trim(readfile(`${RUN}/${name}.pid`) ?? '');
-	return !access(`${RUN}/${name}.exit`) && length(pid) > 0 && !!access(`/proc/${pid}`);
+	return !access(`${RUN}/${name}.exit`) && !!match(pid, /^[0-9]+$/) && index(readfile(`/proc/${pid}/cmdline`) ?? '', `${RUN}/${name}.sh`) >= 0;
 }
 
 // Run a command in the background, recording its pid and exit code.
