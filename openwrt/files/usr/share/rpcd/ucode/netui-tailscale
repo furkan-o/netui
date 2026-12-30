@@ -41,14 +41,24 @@ function loggingIn() {
 }
 
 // Viewers read status too: leave out the node's persisted state (its keys)
-// and anything else that looks like a credential, whatever this version prints.
+// and anything else that looks like a credential, recursively.
 function public_prefs(p) {
+	if (type(p) == 'array')
+		return map(p, public_prefs);
 	if (type(p) != 'object')
-		return null;
+		return p;
 	const out = {};
 	for (let k, v in p)
-		if (k != 'Persist' && !match(k, /key|secret|token|password/i))
-			out[k] = v;
+		if (k != 'Persist' && !match(k, /key|secret|token|password|passwd|auth|credential/i))
+			out[k] = public_prefs(v);
+	return out;
+}
+
+function public_status(s) {
+	if (type(s) != 'object')
+		return null;
+	const out = { ...s };
+	delete out.AuthURL;
 	return out;
 }
 
@@ -68,11 +78,22 @@ const methods = {
 			const p = run(`${CLI} debug prefs`);
 			return {
 				installed: true,
-				status: s.code == 0 ? parse(s.out) : null,
-				prefs: p.code == 0 ? public_prefs(parse(p.out)) : null,
+				status: s.code == 0 ? public_status(parse(s.out)) : null,
+				prefs: p.code == 0 ? (type(parse(p.out)) == 'object' ? public_prefs(parse(p.out)) : null) : null,
 				error: s.code == 0 ? null : s.out,
 				loggingIn: loggingIn(),
 			};
+		}
+	},
+
+	// Admin-only: viewers must not receive the live Tailscale login URL.
+	auth_url: {
+		call: function() {
+			if (!access(CLI))
+				return { error: 'tailscale is not installed' };
+			const s = run(`${CLI} status --json`);
+			const url = s.code == 0 ? parse(s.out)?.AuthURL : null;
+			return { auth_url: type(url) == 'string' ? url : null };
 		}
 	},
 

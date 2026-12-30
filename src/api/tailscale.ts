@@ -3,7 +3,7 @@
 // { error } data and are thrown here.
 
 import { useQuery } from '@tanstack/react-query';
-import { call, read } from './ubus';
+import { call, getSession, read } from './ubus';
 import type { TailscaleStatus } from './types';
 
 export const tailscaleKeys = { status: ['netui.tailscale', 'status'] as const };
@@ -12,7 +12,15 @@ export const tailscaleKeys = { status: ['netui.tailscale', 'status'] as const };
 export const useTailscale = (refetchInterval: number) =>
   useQuery({
     queryKey: tailscaleKeys.status,
-    queryFn: () => read<TailscaleStatus>('netui.tailscale', 'status'),
+    queryFn: async () => {
+      const r = await read<TailscaleStatus>('netui.tailscale', 'status');
+      // AuthURL is admin-only on the router so read-only viewers cannot hijack a sign-in.
+      if (r.status && !r.status.AuthURL && !getSession()?.readOnly && (r.loggingIn || r.status.BackendState === 'NeedsLogin')) {
+        const a = await call<{ auth_url?: string | null }>('netui.tailscale', 'auth_url', {}, { permissionDeniedIsAuth: false }).catch(() => null);
+        if (a?.auth_url) r.status = { ...r.status, AuthURL: a.auth_url };
+      }
+      return r;
+    },
     refetchInterval,
     retry: false,
   });

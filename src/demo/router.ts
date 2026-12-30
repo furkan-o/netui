@@ -1524,8 +1524,10 @@ export class DemoRouter {
       'netui.tailscale.status': () => {
         if (!this.installed.tailscale) return { installed: false };
         const needsLogin = clone(tailscaleFixture.needsLogin) as unknown as Record<string, unknown>;
+        delete needsLogin.AuthURL;
         return { installed: true, status: needsLogin, prefs: { AdvertiseRoutes: null, WantRunning: this.tailscale.up, LoggedOut: true }, error: null, loggingIn: false };
       },
+      'netui.tailscale.auth_url': () => ({ auth_url: null }),
       'netui.tailscale.login': () => ({ error: 'Signing in to a tailnet is not part of the demo.' }),
       'netui.tailscale.up': () => ({ error: 'Signing in to a tailnet is not part of the demo.' }),
       'netui.tailscale.down': () => ({}),
@@ -1645,6 +1647,7 @@ const WRITES = new Set([
   'netui.services.wan2',
   'netui.services.portal_auth',
   'netui.services.portal_deauth',
+  'netui.tailscale.auth_url',
   'netui.tailscale.login',
   'netui.tailscale.up',
   'netui.tailscale.down',
