@@ -140,14 +140,14 @@ function lanZoneName(fw: UciConfig): string | undefined {
   return z && zoneName(z);
 }
 
-function accessOf(fw: UciConfig | undefined, zone: string | undefined): VpnServer['access'] {
+function accessOf(fw: UciConfig | undefined, zone: string | undefined, network?: UciConfig): VpnServer['access'] {
   if (!fw || !zone) return 'custom';
   const dests = sectionsOfType(fw, 'forwarding')
     .filter((f) => str(f.src) === zone && bool(f.enabled, true))
     .map((f) => str(f.dest));
   const lan = lanZoneName(fw);
   if (lan && dests.includes(lan)) return 'full';
-  if (dests.includes(wanZoneName(fw))) return 'internet';
+  if (dests.includes(wanZoneName(fw, network))) return 'internet';
   return 'custom';
 }
 
@@ -221,7 +221,7 @@ export function normalizeVpn(
       addresses6: list(s.addresses).filter((a) => a.includes(':')),
       dns: dns.length ? dns : addr ? [addr.address] : [],
       endpoint: str(s.netui_endpoint),
-      access: accessOf(firewall, zone && zoneName(zone)),
+      access: accessOf(firewall, zone && zoneName(zone), network),
       zone: zone && zoneName(zone),
       managed,
       peers: sectionsOfType(network, peerType(iface)).map((p) => normalizePeer(p, live, nowS)),
@@ -448,10 +448,10 @@ function portRule(iface: string, port: string, wan: string): Record<string, UciV
 }
 
 /** Keep a DMZ off the server's port (or give the port back when null). */
-function dmzFollow(iface: string, port: string | null, firewall: UciConfig): UciOp[] {
+function dmzFollow(iface: string, port: string | null, firewall: UciConfig, network?: UciConfig): UciOp[] {
   const name = fwSection.port(iface);
-  const rule = port && { '.name': name, '.type': 'rule', '.anonymous': false, '.index': 1e6, ...portRule(iface, port, wanZoneName(firewall)) };
-  return dmzFollowOps(firewall, { [name]: rule || null });
+  const rule = port && { '.name': name, '.type': 'rule', '.anonymous': false, '.index': 1e6, ...portRule(iface, port, wanZoneName(firewall, network)) };
+  return dmzFollowOps(firewall, { [name]: rule || null }, network);
 }
 
 /** Access-dependent firewall sections: lan forwarding for full access, DNS to the router otherwise. */
@@ -495,7 +495,7 @@ export function createServerOps(
   };
   if (dns.length) values.netui_dns = dns;
   const zone = chooseZoneName(iface, ctx.firewall);
-  const wan = wanZoneName(ctx.firewall);
+  const wan = wanZoneName(ctx.firewall, ctx.network);
   return [
     { op: 'add', config: 'network', type: 'interface', name: iface, values },
     // Leftovers from an earlier server of the same name would make the adds fail.
@@ -512,7 +512,7 @@ export function createServerOps(
     addFw(fwSection.wan(iface), 'forwarding', { src: zone, dest: wan }),
     ...accessSections(iface, zone, d.access, ctx.firewall),
     addFw(fwSection.port(iface), 'rule', portRule(iface, String(Number(d.port)), wan)),
-    ...dmzFollow(iface, String(Number(d.port)), ctx.firewall),
+    ...dmzFollow(iface, String(Number(d.port)), ctx.firewall, ctx.network),
   ];
 }
 
@@ -533,10 +533,10 @@ export function editServerOps(
   if (!server.managed) return ops;
 
   const rule = firewall[fwSection.port(iface)];
-  const wan = wanZoneName(firewall);
+  const wan = wanZoneName(firewall, network);
   if (rule) ops.push(...diffSection('firewall', fwSection.port(iface), rule, { dest_port: port }));
   else ops.push(addFw(fwSection.port(iface), 'rule', portRule(iface, port, wan)));
-  ops.push(...dmzFollow(iface, port, firewall));
+  ops.push(...dmzFollow(iface, port, firewall, network));
 
   if (d.access !== server.access) {
     const zoneSection = fwSection.zone(iface);

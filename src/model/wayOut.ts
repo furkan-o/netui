@@ -189,7 +189,7 @@ export function useWayOut(): WayOut & { uplink?: Uplink; viaLan: boolean } {
   }, [hasVpn, vpnModel]);
 
   const dump = ifaces.data;
-  const viaLanUplink = dump ? lanUplink(dump, wanNetworks(firewall.data)) : undefined;
+  const viaLanUplink = dump ? lanUplink(dump, wanNetworks(firewall.data, network.data)) : undefined;
   const uplink = viaLanUplink ?? (dump ? findUplink(dump) : undefined);
   const online = uplinkOnline(uplink, devices.data);
 

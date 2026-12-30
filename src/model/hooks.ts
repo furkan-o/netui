@@ -222,6 +222,7 @@ export function useEvents(refetchInterval?: number | false) {
   const log = useLog(refetchInterval);
   const info = useSystemInfo();
   const { clients, wifi, firewall } = useClients();
+  const network = useUci('network');
   const { live } = useWifiModel({ assoc: true });
   const { sw } = useSwitch();
   const events = useMemo(
@@ -229,12 +230,12 @@ export function useEvents(refetchInterval?: number | false) {
       parseEvents(log.data ?? [], {
         clients,
         wifi: wifiIfnames(wifi, live.devices),
-        wanNetworks: wanNetworks(firewall.data),
+        wanNetworks: wanNetworks(firewall.data, network.data),
         ports: sw ? Object.fromEntries(sw.ports.map((p) => [p.name, p.role])) : undefined,
       }),
     // live.devices is rebuilt each render; key it on content.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [log.data, clients, wifi, firewall.data, sw, JSON.stringify(live.devices)],
+    [log.data, clients, wifi, firewall.data, network.data, sw, JSON.stringify(live.devices)],
   );
   // Recomputed per system.info poll; stable between them.
   const skew = useMemo(

@@ -241,8 +241,8 @@ function portRanges(spec: string | undefined): [number, number][] {
 }
 
 /** IPv4 TCP/UDP ports in use on the WAN: the router's own services and the port forwards. */
-export function claimedWanPorts(fw: UciConfig): [number, number][] {
-  const wan = wanZoneName(fw);
+export function claimedWanPorts(fw: UciConfig, network?: UciConfig): [number, number][] {
+  const wan = wanZoneName(fw, network);
   const tcpUdp = (s: UciSection) => {
     const p = list(s.proto).join(' ') || 'tcp udp';
     return /tcp|udp|all/.test(p);
@@ -270,22 +270,22 @@ export function dmzRanges(claimed: [number, number][]): string[] {
 
 const dmzSections = (fw: UciConfig) => sectionsOfType(fw, 'redirect').filter((s) => str(s.name) === DMZ_NAME);
 
-export function normalizeDmz(fw: UciConfig): Dmz | undefined {
+export function normalizeDmz(fw: UciConfig, network?: UciConfig): Dmz | undefined {
   const secs = dmzSections(fw);
   if (!secs.length) return undefined;
   const stored = secs.map((s) => str(s.src_dport)).join(' ');
-  return { destIp: str(secs[0]!.dest_ip) ?? '', stale: stored !== dmzRanges(claimedWanPorts(fw)).join(' ') };
+  return { destIp: str(secs[0]!.dest_ip) ?? '', stale: stored !== dmzRanges(claimedWanPorts(fw, network)).join(' ') };
 }
 
 /**
  * Replace the DMZ: send unclaimed WAN ports to `destIp`, or remove it (null).
  * `destZone` is the zone of the device's network.
  */
-export function dmzOps(fw: UciConfig, to: { destIp: string; destZone: string } | null): UciOp[] {
+export function dmzOps(fw: UciConfig, to: { destIp: string; destZone: string } | null, network?: UciConfig): UciOp[] {
   const ops: UciOp[] = dmzSections(fw).map((s) => ({ op: 'delete', config: 'firewall', section: s['.name'] }));
   if (!to) return ops;
-  const src = wanZoneName(fw);
-  for (const ports of dmzRanges(claimedWanPorts(fw))) {
+  const src = wanZoneName(fw, network);
+  for (const ports of dmzRanges(claimedWanPorts(fw, network))) {
     ops.push({
       op: 'add',
       config: 'firewall',
@@ -302,8 +302,8 @@ export function dmzOps(fw: UciConfig, to: { destIp: string; destZone: string } |
  * `patch` holds the changed sections by name, null for removed ones. Empty
  * when there is no DMZ or its ports stay the same.
  */
-export function dmzFollowOps(fw: UciConfig, patch: Record<string, UciSection | null>): UciOp[] {
-  const dmz = normalizeDmz(fw);
+export function dmzFollowOps(fw: UciConfig, patch: Record<string, UciSection | null>, network?: UciConfig): UciOp[] {
+  const dmz = normalizeDmz(fw, network);
   if (!dmz) return [];
   const after: UciConfig = { ...fw };
   for (const [name, sec] of Object.entries(patch)) {

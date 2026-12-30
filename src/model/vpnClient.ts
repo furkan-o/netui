@@ -495,7 +495,7 @@ interface Want {
 type Wanted = Record<string, Want>;
 
 /** Routing, skip and kill switch sections for the draft (everything but the interface, peer, zone and forwarding). */
-function modeSections(d: ClientDraft, ipv6: boolean, firewall: UciConfig, dns: string[]): Wanted {
+function modeSections(d: ClientDraft, ipv6: boolean, firewall: UciConfig, dns: string[], network?: UciConfig): Wanted {
   const out: Wanted = {};
   const net = (name: string, type: string, values: Record<string, UciValue>) => {
     out[name] = { config: 'network', type, values };
@@ -506,7 +506,7 @@ function modeSections(d: ClientDraft, ipv6: boolean, firewall: UciConfig, dns: s
   // IPv6 goes through the tunnel only for all devices: chosen devices are
   // matched by their IPv4 address. Otherwise it is refused while the service
   // is on, so it never goes around the VPN (devices fall back to IPv4).
-  if (d.mode === 'sites') return sitesSections(d, ipv6, firewall, dns);
+  if (d.mode === 'sites') return sitesSections(d, ipv6, firewall, dns, network);
   const v6 = ipv6 && d.mode === 'all';
   const all = d.mode === 'all';
   const entries = skipEntries(d.skip);
@@ -515,7 +515,7 @@ function modeSections(d: ClientDraft, ipv6: boolean, firewall: UciConfig, dns: s
   const addrs = entries.filter((e) => e.kind !== 'site');
   const sites = entries.filter((e) => e.kind === 'site').map((e) => e.value);
   const lan = lanZone(firewall);
-  const wan = wanZoneName(firewall);
+  const wan = wanZoneName(firewall, network);
 
   addrs.forEach((e, i) => {
     net(`netui_vpnclient_skip${i}`, e.kind === 'ip6' ? 'rule6' : 'rule', {
@@ -668,7 +668,7 @@ function modeSections(d: ClientDraft, ipv6: boolean, firewall: UciConfig, dns: s
 }
 
 /** Mode 'sites': only the listed addresses and sites go into the tunnel. */
-function sitesSections(d: ClientDraft, ipv6: boolean, firewall: UciConfig, dns: string[]): Wanted {
+function sitesSections(d: ClientDraft, ipv6: boolean, firewall: UciConfig, dns: string[], network?: UciConfig): Wanted {
   const out: Wanted = {};
   const net = (name: string, type: string, values: Record<string, UciValue>) => {
     out[name] = { config: 'network', type, values };
@@ -682,7 +682,7 @@ function sitesSections(d: ClientDraft, ipv6: boolean, firewall: UciConfig, dns: 
   const addr6 = addrs.filter((e) => e.kind === 'ip6').map((e) => e.value);
   const sites = entries.filter((e) => e.kind === 'site').map((e) => e.value);
   const lan = lanZone(firewall);
-  const wan = wanZoneName(firewall);
+  const wan = wanZoneName(firewall, network);
 
   net(clientSection.route, 'route', { interface: CLIENT_IFACE, target: '0.0.0.0/0', table: CLIENT_TABLE });
   net('netui_vpnclient_main', 'rule', { lookup: 'main', suppress_prefixlength: '0', priority: PRIO_MAIN });
@@ -908,7 +908,7 @@ export function createClientOps(conf: WgConf, d: ClientDraft, ctx: Ctx): UciOp[]
       mtu_fix: '1',
     }),
     add('firewall', clientSection.lan, 'forwarding', { src: lanZone(ctx.firewall), dest: CLIENT_IFACE }),
-    ...Object.entries(modeSections(d, conf.ipv6, ctx.firewall, conf.dns)).map(([name, w]) =>
+    ...Object.entries(modeSections(d, conf.ipv6, ctx.firewall, conf.dns, ctx.network)).map(([name, w]) =>
       add(w.config, name, w.type, w.values),
     ),
     ...vpnDnsOps(ctx.dhcp, siteDns([...oldDns, ...conf.dns], true), wanted, oldTracked, legacy),
@@ -922,7 +922,7 @@ export function editClientOps(c: VpnClient, d: ClientDraft, ctx: Ctx): UciOp[] {
   const tracked = list(s?.netui_vpn_dns_entries);
   const legacy = !!s && s.netui_vpn_dns_entries === undefined;
   const wanted = wantedDns(d, dns, c.ipv6);
-  const ops = sync(modeSections(d, c.ipv6, ctx.firewall, dns), currentModeSections(ctx), ctx);
+  const ops = sync(modeSections(d, c.ipv6, ctx.firewall, dns, ctx.network), currentModeSections(ctx), ctx);
   ops.push(...vpnDnsOps(ctx.dhcp, siteDns(dns, true), wanted, tracked, legacy));
   ops.push(...trackDnsEntriesOp(ctx.network, wanted));
   const peer = ctx.network[clientSection.peer];

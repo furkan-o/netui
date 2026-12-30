@@ -180,11 +180,11 @@ export function isolationOf(id: string, fw: UciConfig | undefined): Isolation | 
 /** Why a network cannot be deleted here, or null. */
 export function deleteBlocker(
   id: string,
-  ctx: { sw: Switch; firewall: UciConfig | undefined; wireless: UciConfig | undefined; viaThis: boolean },
+  ctx: { sw: Switch; firewall: UciConfig | undefined; wireless: UciConfig | undefined; network?: UciConfig; viaThis: boolean },
 ): string | null {
   if (id === 'lan') return 'The LAN network cannot be deleted here.';
   if (ctx.viaThis) return 'You are connected through this network.';
-  if (wanNetworks(ctx.firewall).has(id)) return 'This is an internet uplink.';
+  if (wanNetworks(ctx.firewall, ctx.network).has(id)) return 'This is an internet uplink.';
   const wifi = sectionsOfType(ctx.wireless ?? {}, 'wifi-iface').filter((w) => list(w.network).includes(id));
   if (wifi.length) {
     return `Used by WiFi network ${wifi.map((w) => `"${str(w.ssid) ?? w['.name']}"`).join(', ')}. Move or delete it first.`;
