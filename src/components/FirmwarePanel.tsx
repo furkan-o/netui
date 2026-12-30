@@ -1,44 +1,12 @@
 import type { ComponentChildren } from 'preact';
-import { useEffect, useRef, useState } from 'preact/hooks';
+import { useState } from 'preact/hooks';
 import { getSession } from '../api/ubus';
 import type { FirmwareControl } from '../api/useFirmware';
 import { PHASE_LABEL } from '../model/firmware';
-import { Modal } from './overlay';
+import { FullscreenDialog, Modal } from './overlay';
 import { AddonMissing } from './InstallAddon';
 import { IconExternal } from './icons';
 import { Banner, Button, Spinner } from './ui';
-
-function UpdatingOverlay({ what }: { what: string }) {
-  const ref = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
-    const d = ref.current!;
-    if (typeof d.showModal === 'function') {
-      if (!d.open) d.showModal();
-    } else {
-      d.setAttribute('open', '');
-    }
-    return () => {
-      if (typeof d.close === 'function' && d.open) d.close();
-    };
-  }, []);
-  return (
-    <dialog
-      ref={ref}
-      role="alertdialog"
-      aria-label="Updating firmware"
-      onCancel={(e) => e.preventDefault()}
-      class="fixed inset-0 z-50 m-0 flex h-full max-h-none w-full max-w-none items-center justify-center border-0 bg-bg/95 p-4 text-fg"
-    >
-      <div class="max-w-sm space-y-3 text-center">
-        <Spinner class="size-8" />
-        <h2 class="text-lg font-semibold">Updating Firmware…</h2>
-        <p class="text-muted">
-          The {what} is installing the new firmware and restarting. This takes about five minutes. Do not unplug it.
-        </p>
-      </div>
-    </dialog>
-  );
-}
 
 const branchOf = (v: string | undefined) => v?.split('.').slice(0, 2).join('.');
 
@@ -216,7 +184,17 @@ export function FirmwarePanel({
         </Modal>
       )}
 
-      {fullscreen && (step?.phase === 'installing' || step?.phase === 'restarting') && <UpdatingOverlay what={what} />}
+      {fullscreen && (step?.phase === 'installing' || step?.phase === 'restarting') && (
+        <FullscreenDialog label="Updating firmware">
+          <div class="max-w-sm space-y-3 text-center">
+            <Spinner class="size-8" />
+            <h2 class="text-lg font-semibold">Updating Firmware…</h2>
+            <p class="text-muted">
+              The {what} is installing the new firmware and restarting. This takes about five minutes. Do not unplug it.
+            </p>
+          </div>
+        </FullscreenDialog>
+      )}
     </div>
   );
 }

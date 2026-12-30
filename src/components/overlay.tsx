@@ -51,6 +51,38 @@ export function Drawer({
   );
 }
 
+function useModalDialog() {
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const d = ref.current!;
+    if (typeof d.showModal === 'function') {
+      if (!d.open) d.showModal();
+    } else {
+      d.setAttribute('open', '');
+    }
+    return () => {
+      if (typeof d.close === 'function' && d.open) d.close();
+    };
+  }, []);
+  return ref;
+}
+
+/** Fullscreen modal alertdialog (e.g. while restarting or flashing firmware). */
+export function FullscreenDialog({ label, children }: { label: string; children: ComponentChildren }) {
+  const ref = useModalDialog();
+  return (
+    <dialog
+      ref={ref}
+      role="alertdialog"
+      aria-label={label}
+      onCancel={(e) => e.preventDefault()}
+      class="fixed inset-0 z-50 m-0 flex size-full max-h-none max-w-none items-center justify-center border-0 bg-bg/95 p-4 text-fg"
+    >
+      {children}
+    </dialog>
+  );
+}
+
 /** Centered modal on a native <dialog>. Escape calls onClose unless `locked`. */
 export function Modal({
   title,
@@ -68,21 +100,9 @@ export function Modal({
   locked?: boolean;
   wide?: boolean;
 }) {
-  const ref = useRef<HTMLDialogElement>(null);
+  const ref = useModalDialog();
   // Unique per dialog: a confirmation can open on top of another dialog.
   const titleId = useId();
-
-  useEffect(() => {
-    const d = ref.current!;
-    if (typeof d.showModal === 'function') {
-      if (!d.open) d.showModal();
-    } else {
-      d.setAttribute('open', '');
-    }
-    return () => {
-      if (typeof d.close === 'function' && d.open) d.close();
-    };
-  }, []);
 
   return (
     <dialog

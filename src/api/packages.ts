@@ -58,21 +58,8 @@ export const usePackages = (mac?: string, enabled = true) => {
     refetchInterval: (q) => {
       if (q.state.error) return packagesUnsupported(q.state.error) || getSession()?.readOnly ? false : 5_000;
       const j = q.state.data?.job;
-      if (!j) {
-        stuckPolls.current = 0;
-        return false;
-      }
-      if (j.running) {
-        stuckPolls.current = 0;
-        return 2_000;
-      }
-      if (j.exit === null) {
-        if (stuckPolls.current >= 15) return false;
-        stuckPolls.current += 1;
-        return 2_000;
-      }
-      stuckPolls.current = 0;
-      return false;
+      if (j?.running) return (stuckPolls.current = 0), 2_000;
+      return j && j.exit === null && stuckPolls.current++ < 15 ? 2_000 : ((stuckPolls.current = 0), false);
     },
     queryFn: () => packagesStatus(mac),
   });

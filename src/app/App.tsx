@@ -19,11 +19,11 @@ import { ClientsPage } from '../features/clients/ClientsPage';
 import { NetworksPage } from '../features/networks/NetworksPage';
 import { WifiPage } from '../features/wifi/WifiPage';
 import { InternetPage } from '../features/networks/InternetPage';
-import { LogsPage } from '../features/logs/LogsPage';
 import { DevicesPage } from '../features/devices/DevicesPage';
 import { SettingsLayout } from './SettingsLayout';
 
 // Rarely opened screens load on demand (not counted in the initial bundle budget).
+const LogsPage = lazy(() => import('../features/logs/LogsPage').then((m) => ({ default: m.LogsPage })));
 const HomePlanPage = lazy(() => import('../features/homeplan/HomePlanPage').then((m) => ({ default: m.HomePlanPage })));
 const PortsPage = lazy(() => import('../features/networks/PortsPage').then((m) => ({ default: m.PortsPage })));
 const TopologyPage = lazy(() => import('../features/topology/TopologyPage').then((m) => ({ default: m.TopologyPage })));
@@ -162,7 +162,11 @@ function SignedIn({
               <InsightsPage />
             </Suspense>
           </Route>
-          <Route path="/logs" component={LogsPage} />
+          <Route path="/logs">
+            <Suspense fallback={<Spinner class="m-6" />}>
+              <LogsPage />
+            </Suspense>
+          </Route>
           <Route path="/setup">
             <Suspense fallback={<Spinner class="m-6" />}>
               <SetupPage />
