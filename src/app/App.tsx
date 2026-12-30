@@ -8,7 +8,7 @@ import { newBuildServed, reloadForUpdate, takeUpdateNotice } from '../lib/build'
 import { browserDeps, completeHandoff, takeRollbackNotice, type ApplyDeps, type ApplyResult, type Handoff } from '../api/apply';
 import { confirm } from '../api/uci';
 import { historyRecord } from '../api/history';
-import { keys, useStagedChanges } from '../api/queries';
+import { clearClientCaches, keys, useStagedChanges } from '../api/queries';
 import { ApplyContext, useApply, useApplyController } from '../api/useApply';
 import type { UciConfig } from '../api/types';
 import { ApplyDialog, sectionLabelFor } from '../components/ApplyDialog';
@@ -224,6 +224,7 @@ export function App({ handoff, applyDeps = browserDeps }: { handoff?: Handoff; a
   useEffect(
     () =>
       onSessionExpired((why) => {
+        clearClientCaches();
         queryClient.clear();
         setSession(null);
         setNotice(why ?? SESSION_EXPIRED);
@@ -236,6 +237,7 @@ export function App({ handoff, applyDeps = browserDeps }: { handoff?: Handoff; a
 
   const logout = () => {
     void signOut();
+    clearClientCaches();
     queryClient.clear();
     setNotice(null);
     setSession(null);

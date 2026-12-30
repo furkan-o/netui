@@ -428,4 +428,52 @@ describe('a router that does not answer in time', () => {
     await a;
     expect(fetchMock).toHaveBeenCalledOnce();
   });
+
+  it('ignores stale in-flight call touchSession after signOut or new login', async () => {
+    saveSession({ id: 'old-session', username: 'admin', timeoutMs: 60_000, expiresAt: Date.now() + 60_000 });
+    let finishOld!: () => void;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        (_url: string, init?: RequestInit) =>
+          new Promise<Response>((resolve) => {
+            const reqBody = JSON.parse(String(init?.body)) as { id: number };
+            finishOld = () => resolve(new Response(JSON.stringify({ jsonrpc: '2.0', id: reqBody.id, result: [0, { ok: 1 }] })));
+          }),
+      ),
+    );
+    const p = call('system', 'info');
+    saveSession({ id: 'new-session', username: 'viewer', timeoutMs: 60_000, expiresAt: Date.now() + 60_000, readOnly: true });
+    finishOld();
+    await p;
+    expect(getSession()?.id).toBe('new-session');
+  });
+
+  it('rejects coalesced flush results when the session changes mid-flight', async () => {
+    saveSession({ id: 'old-session', username: 'admin', timeoutMs: 60_000, expiresAt: Date.now() + 60_000 });
+    let finishBatch!: () => void;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        (_url: string, init?: RequestInit) =>
+          new Promise<Response>((resolve) => {
+            const reqBody = JSON.parse(String(init?.body)) as { id: number }[];
+            finishBatch = () =>
+              resolve(
+                new Response(
+                  JSON.stringify(reqBody.map((r, i) => ({ jsonrpc: '2.0', id: r.id, result: [0, { i }] }))),
+                ),
+              );
+          }),
+      ),
+    );
+    const a = read('system', 'info');
+    const b = read('system', 'board');
+    await Promise.resolve();
+    saveSession({ id: 'new-session', username: 'viewer', timeoutMs: 60_000, expiresAt: Date.now() + 60_000, readOnly: true });
+    finishBatch();
+    await expect(a).rejects.toBeInstanceOf(SessionExpiredError);
+    await expect(b).rejects.toBeInstanceOf(SessionExpiredError);
+    expect(getSession()?.id).toBe('new-session');
+  });
 });

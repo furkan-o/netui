@@ -31,6 +31,7 @@ import { Can, CanRow, More } from '../../components/Reach';
 import { QrCode } from '../../components/QrCode';
 import { AddonMissing } from '../../components/InstallAddon';
 import { Banner, Button, Card, Field, Page, Pill, Spinner, Toggle, ToggleRow, cx } from '../../components/ui';
+import { storageGetJson, storageRemove, storageSetJson } from '../../lib/storage';
 
 // "Split up my network": groups, devices, WiFi, review, then moving the
 // devices (model/homePlan.ts).
@@ -48,13 +49,7 @@ interface Done {
   moves: { label: string; network: string; ssid?: string; items: { mac: string; name: string; how: How; port?: string }[] }[];
 }
 
-function loadDone(): Done | null {
-  try {
-    return JSON.parse(sessionStorage.getItem(DONE_KEY) ?? 'null') as Done | null;
-  } catch {
-    return null;
-  }
-}
+const loadDone = () => storageGetJson<Done>('session', DONE_KEY);
 
 type Step = 'groups' | 'devices' | 'wifi' | 'review';
 const STEPS: { value: Step; label: string }[] = [
@@ -255,13 +250,7 @@ export function HomePlanPage() {
   const [step, setStep] = useState<Step>('groups');
   const [done, setDone] = useState<Done | null>(loadDone);
   useEffect(() => {
-    const clear = () => {
-      try {
-        sessionStorage.removeItem(DONE_KEY);
-      } catch {
-        // Ignore storage errors on unload/unmount.
-      }
-    };
+    const clear = () => storageRemove('session', DONE_KEY);
     window.addEventListener('beforeunload', clear);
     return () => {
       window.removeEventListener('beforeunload', clear);
@@ -356,7 +345,7 @@ export function HomePlanPage() {
     [relay, firewall.data, dhcp.data, subnets, clients],
   );
   const finish = () => {
-    sessionStorage.removeItem(DONE_KEY);
+    storageRemove('session', DONE_KEY);
     setDone(null);
     setStep('groups');
   };
@@ -410,11 +399,7 @@ export function HomePlanPage() {
       onConfirmed: () => {
         // What someone chose on the Access Map stays.
         savePurposes({ ...plan.purposes, ...loadPurposes() });
-        try {
-          sessionStorage.setItem(DONE_KEY, JSON.stringify(result));
-        } catch {
-          // The page shows it once.
-        }
+        storageSetJson('session', DONE_KEY, result);
         setDone(result);
       },
     });

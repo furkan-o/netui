@@ -25,6 +25,7 @@ import type {
   UciGet,
 } from './types';
 import { POLL_INTERVAL_MS, ThroughputSeries } from '../lib/throughput';
+import { clearTrails } from '../lib/trail';
 import { parseConntrack } from '../model/conntrack';
 
 // One hook per data source. Every fetch goes through read(), so the hooks a
@@ -257,15 +258,38 @@ export function firstError(...qs: Pick<UseQueryResult, 'error'>[]): Error | null
 // (useDevices, on most pages every 10 s) adds a reading; the Dashboard and the
 // speed test poll every 3 s.
 
+const MAX_TRACKED = 512;
+const STALE_MS = 10 * 60_000;
 const series = new Map<string, ThroughputSeries>();
+const seriesAt = new Map<string, number>();
 const subscribers = new Set<() => void>();
+
+function pruneMap<V>(map: Map<string, V>, seenAt: Map<string, number>, now: number): void {
+  if (map.size <= MAX_TRACKED) {
+    for (const [k, t] of seenAt) {
+      if (now - t > STALE_MS) {
+        seenAt.delete(k);
+        map.delete(k);
+      }
+    }
+    return;
+  }
+  const oldest = [...seenAt.entries()].sort((a, b) => a[1] - b[1]);
+  for (const [k, t] of oldest) {
+    if (map.size <= MAX_TRACKED && now - t <= STALE_MS) break;
+    seenAt.delete(k);
+    map.delete(k);
+  }
+}
 
 function sampleDevices(data: DeviceStatusMap, at: number): void {
   for (const [name, d] of Object.entries(data)) {
     let s = series.get(name);
     if (!s) series.set(name, (s = new ThroughputSeries()));
+    seriesAt.set(name, at);
     s.add({ t: at, rxBytes: d.statistics.rx_bytes, txBytes: d.statistics.tx_bytes });
   }
+  pruneMap(series, seriesAt, at);
   for (const f of subscribers) f();
 }
 
@@ -297,25 +321,45 @@ export function useThroughput(device: string | undefined) {
 
 /** Per-station byte-counter rates from successive assoclist polls. */
 const stationSeries = new Map<string, ThroughputSeries>();
+const stationSeenAt = new Map<string, number>();
 
 /** ifname -> the assoclist poll last sampled. */
 const stationsSampledAt = new Map<string, number>();
+const deviceBridgesAt = new Map<string, number>();
 
 /** Add each interface's stations to their rate series, once per poll (`at`: the poll's time). */
 export function sampleStations(devices: (WifiDeviceState & { at: number })[]): void {
+  let latest = 0;
   for (const d of devices) {
     const { at } = d;
     if (!at || at <= (stationsSampledAt.get(d.ifname) ?? 0)) continue;
     stationsSampledAt.set(d.ifname, at);
+    if (at > latest) latest = at;
     for (const st of d.stations ?? []) {
       if (st.rx.bytes === undefined || st.tx.bytes === undefined) continue;
       const key = st.mac.toLowerCase();
       let s = stationSeries.get(key);
       if (!s) stationSeries.set(key, (s = new ThroughputSeries(60_000, LIVE_MS)));
+      stationSeenAt.set(key, at);
       // From the AP's view rx is upload from the client, tx is download to it.
       s.add({ t: at, rxBytes: st.tx.bytes, txBytes: st.rx.bytes });
     }
   }
+  if (latest) {
+    pruneMap(stationSeries, stationSeenAt, latest);
+    for (const [k, t] of stationsSampledAt) if (latest - t > STALE_MS) stationsSampledAt.delete(k);
+  }
+}
+
+export function clearClientCaches(): void {
+  series.clear();
+  seriesAt.clear();
+  stationSeries.clear();
+  stationSeenAt.clear();
+  stationsSampledAt.clear();
+  deviceBridges.clear();
+  deviceBridgesAt.clear();
+  clearTrails();
 }
 
 /** Latest download/upload rate for a client, bytes/s, from the client's view. */
@@ -719,7 +763,10 @@ export async function fetchDeviceRadios(mac: string): Promise<DeviceRadio[]> {
     relay<IwinfoDevices>(mac, 'iwinfo', 'devices'),
     fetchDeviceBridge(mac).catch(() => undefined),
   ]);
+  const now = Date.now();
   deviceBridges.set(mac, bridge);
+  deviceBridgesAt.set(mac, now);
+  pruneMap(deviceBridges, deviceBridgesAt, now);
   const radios = await Promise.all(
     devices.map(async (ifname) => {
       const [info, assoc] = await Promise.all([

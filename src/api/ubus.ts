@@ -1,3 +1,5 @@
+import { storageGet, storageGetJson, storageRemove, storageSet, storageSetJson } from '../lib/storage';
+
 // JSON-RPC transport to rpcd via uhttpd's /ubus endpoint.
 //
 // Every call is `[session_id, object, method, args]` and comes back as
@@ -133,20 +135,12 @@ export const MAX_SESSION_TIMEOUT_MS = KEEP_SIGNED_IN_TIMEOUT_S * 1000;
 const KEEP_KEY = 'netui.keepSignedIn';
 
 export function getKeepSignedIn(): boolean {
-  try {
-    return localStorage.getItem(KEEP_KEY) === '1';
-  } catch {
-    return false;
-  }
+  return storageGet('local', KEEP_KEY) === '1';
 }
 
 export function setKeepSignedIn(keep: boolean): void {
-  try {
-    if (keep) localStorage.setItem(KEEP_KEY, '1');
-    else localStorage.removeItem(KEEP_KEY);
-  } catch {
-    // Private mode: the choice applies to this sign-in only.
-  }
+  if (keep) storageSet('local', KEEP_KEY, '1');
+  else storageRemove('local', KEEP_KEY);
 }
 
 /** Receives an optional explanation to show on the login screen. */
@@ -154,31 +148,30 @@ type ExpiredListener = (notice?: string) => void;
 const expiredListeners = new Set<ExpiredListener>();
 /** From Sign Out until the next session: a call refused or attempted then is no expiry to report. */
 let signedOut = false;
+/** Incremented whenever the session changes, invalidating in-flight calls from earlier sessions. */
+let sessionEpoch = 0;
 
 export function saveSession(s: Session): void {
   signedOut = false;
-  sessionStorage.setItem(STORAGE_KEY, JSON.stringify(s));
+  sessionEpoch++;
+  storageSetJson('session', STORAGE_KEY, s);
 }
 
 export function getSession(): Session | null {
-  const raw = sessionStorage.getItem(STORAGE_KEY);
-  if (!raw) return null;
-  try {
-    const s = JSON.parse(raw) as Session;
-    if (typeof s.id !== 'string' || typeof s.expiresAt !== 'number') return null;
-    if (s.expiresAt <= Date.now()) {
-      sessionStorage.removeItem(STORAGE_KEY);
-      return null;
-    }
-    return s;
-  } catch {
+  const s = storageGetJson<Session>('session', STORAGE_KEY);
+  if (!s) return null;
+  if (typeof s.id !== 'string' || typeof s.expiresAt !== 'number') return null;
+  if (s.expiresAt <= Date.now()) {
+    storageRemove('session', STORAGE_KEY);
     return null;
   }
+  return s;
 }
 
 /** Drop the local session without notifying listeners (user-initiated logout). */
 export function clearSession(): void {
-  sessionStorage.removeItem(STORAGE_KEY);
+  sessionEpoch++;
+  storageRemove('session', STORAGE_KEY);
 }
 
 /**
@@ -188,6 +181,10 @@ export function clearSession(): void {
  * anyone else's. Best effort: the local session goes either way.
  */
 function clearQueue(reason: Error): void {
+  if (flushTimer !== null) {
+    clearTimeout(flushTimer);
+    flushTimer = null;
+  }
   const pending = queue;
   queue = [];
   for (const p of pending) p.reject(reason);
@@ -225,9 +222,9 @@ export function expireSession(notice?: string): void {
  * router at once), or after a new sign-in replaced it, must neither show
  * "session expired" nor drop the new session.
  */
-function sessionLost(cause: unknown, defer: boolean, sent?: Session): SessionExpiredError {
+function sessionLost(cause: unknown, defer: boolean, sent?: Session, epoch?: number): SessionExpiredError {
   const current = sent && getSession();
-  const stale = signedOut || (!!current && current.id !== sent?.id);
+  const stale = signedOut || (epoch !== undefined && epoch !== sessionEpoch) || (!!current && current.id !== sent?.id);
   if (!defer && !stale) expireSession();
   return new SessionExpiredError({ cause });
 }
@@ -237,9 +234,16 @@ function sessionLost(cause: unknown, defer: boolean, sent?: Session): SessionExp
  * expired session. For a read-only login, ask whether the session still
  * exists before treating the refusal as a lost session.
  */
-async function authFailure(s: Session, cause: unknown, defer: boolean, object: string, method: string): Promise<Error> {
+async function authFailure(
+  s: Session,
+  cause: unknown,
+  defer: boolean,
+  object: string,
+  method: string,
+  epoch?: number,
+): Promise<Error> {
   if (s.readOnly && (await sessionAlive(s.id))) return new ReadOnlyError(object, method);
-  return sessionLost(cause, defer, s);
+  return sessionLost(cause, defer, s, epoch);
 }
 
 async function sessionAlive(sid: string): Promise<boolean> {
@@ -251,10 +255,11 @@ async function sessionAlive(sid: string): Promise<boolean> {
   }
 }
 
-function touchSession(s: Session): void {
+function touchSession(s: Session, epoch?: number): void {
+  if (epoch !== undefined && epoch !== sessionEpoch) return;
   const current = getSession();
   if (signedOut || !current || current.id !== s.id) return;
-  saveSession({ ...current, expiresAt: Date.now() + current.timeoutMs });
+  storageSetJson('session', STORAGE_KEY, { ...current, expiresAt: Date.now() + current.timeoutMs });
 }
 
 // ---------------------------------------------------------------------------
@@ -374,6 +379,7 @@ export async function call<T>(
   opts: CallOptions = {},
 ): Promise<T> {
   const s = requireSession(opts.deferExpiry);
+  const epoch = sessionEpoch;
   const raw = await post(makeRequest(s.id, object, method, args), opts.timeoutMs ?? DEFAULT_TIMEOUT_MS, opts.skipBusyHoldoff);
   if (Array.isArray(raw) || typeof raw !== 'object' || raw === null) {
     throw new TransportError(`Malformed response for ${object}.${method}`);
@@ -382,10 +388,10 @@ export async function call<T>(
   if (!r.ok) {
     const auth =
       r.auth && (opts.permissionDeniedIsAuth !== false || !(r.error instanceof UbusError));
-    if (auth) throw await authFailure(s, r.error, opts.deferExpiry ?? false, object, method);
+    if (auth) throw await authFailure(s, r.error, opts.deferExpiry ?? false, object, method, epoch);
     throw r.error;
   }
-  touchSession(s);
+  touchSession(s, epoch);
   return r.data as T;
 }
 
@@ -406,6 +412,7 @@ export async function batch<const C extends readonly Call[]>(
 ): Promise<BatchResults<C>> {
   if (calls.length === 0) return [] as unknown as BatchResults<C>;
   const s = requireSession();
+  const epoch = sessionEpoch;
   const requests = calls.map((c) => makeRequest(s.id, c.object, c.method, c.args ?? {}));
   const raw = await post(requests, opts.timeoutMs ?? DEFAULT_TIMEOUT_MS);
   if (!Array.isArray(raw)) throw new TransportError('Malformed batch response');
@@ -418,14 +425,14 @@ export async function batch<const C extends readonly Call[]>(
   for (const [i, c] of calls.entries()) {
     const r = decode(byId.get(requests[i]!.id), c.object, c.method);
     if (!r.ok && r.auth) {
-      const e = await authFailure(s, r.error, false, c.object, c.method);
+      const e = await authFailure(s, r.error, false, c.object, c.method, epoch);
       if (!(e instanceof ReadOnlyError)) throw e;
       out.push({ ok: false, error: e });
       continue;
     }
     out.push(r.ok ? { ok: true, data: r.data } : { ok: false, error: r.error });
   }
-  touchSession(s);
+  touchSession(s, epoch);
   return out as BatchResults<C>;
 }
 
@@ -438,6 +445,7 @@ interface Pending {
   reject: (e: unknown) => void;
 }
 let queue: Pending[] = [];
+let flushTimer: ReturnType<typeof setTimeout> | null = null;
 
 /**
  * How long polling reads hold off after the router failed to answer in time.
@@ -467,7 +475,7 @@ export function read<T>(object: string, method: string, args: object = {}): Prom
   return new Promise<T>((resolve, reject) => {
     if (queue.length === 0) {
       const wait = busyUntil - Date.now();
-      if (wait > 0) setTimeout(() => void flush(), wait);
+      if (wait > 0) flushTimer = setTimeout(() => void flush(), wait);
       else queueMicrotask(() => void flush());
     }
     queue.push({ call: { object, method, args }, resolve: resolve as (v: unknown) => void, reject });
@@ -475,18 +483,29 @@ export function read<T>(object: string, method: string, args: object = {}): Prom
 }
 
 async function flush(): Promise<void> {
+  flushTimer = null;
   const pending = queue;
   queue = [];
+  if (pending.length === 0) return;
+  const epoch = sessionEpoch;
   if (pending.length === 1) {
     const [p] = pending as [Pending];
-    call(p.call.object, p.call.method, p.call.args).then(p.resolve, p.reject);
+    call(p.call.object, p.call.method, p.call.args).then(
+      (v) => (epoch === sessionEpoch ? p.resolve(v) : p.reject(new SessionExpiredError())),
+      (e) => (epoch === sessionEpoch ? p.reject(e) : p.reject(new SessionExpiredError())),
+    );
     return;
   }
   try {
     const results = await batch(pending.map((p) => p.call));
+    if (epoch !== sessionEpoch) {
+      const err = new SessionExpiredError();
+      for (const p of pending) p.reject(err);
+      return;
+    }
     results.forEach((r, i) => (r.ok ? pending[i]!.resolve(r.data) : pending[i]!.reject(r.error)));
   } catch (err) {
-    for (const p of pending) p.reject(err);
+    for (const p of pending) p.reject(epoch === sessionEpoch ? err : new SessionExpiredError());
   }
 }
 
@@ -497,6 +516,8 @@ async function flush(): Promise<void> {
 const CGI = '/cgi-bin';
 
 async function cgi(path: string, body: BodyInit): Promise<Response> {
+  const s = requireSession();
+  const epoch = sessionEpoch;
   let res: Response;
   try {
     res = await fetch(`${CGI}/${path}`, { method: 'POST', body, cache: 'no-store' });
@@ -504,7 +525,7 @@ async function cgi(path: string, body: BodyInit): Promise<Response> {
     throw new TransportError(`${path}: the router did not answer`, { cause });
   }
   if (!res.ok) throw new TransportError(`${path}: HTTP ${res.status} ${(await res.text()).trim()}`);
-  touchSession(requireSession());
+  touchSession(s, epoch);
   return res;
 }
 

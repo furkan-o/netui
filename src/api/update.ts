@@ -6,6 +6,7 @@
 // Response shape: test/fixtures/github/releases.latest.json (recorded).
 
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { storageGet, storageGetJson, storageRemove, storageSet, storageSetJson } from '../lib/storage';
 
 export const NETUI_VERSION = __NETUI_VERSION__;
 export const RELEASES_PAGE = 'https://github.com/msjonker/netui/releases';
@@ -77,20 +78,10 @@ export async function fetchLatestRelease(fetchFn: typeof fetch = fetch): Promise
 }
 
 function readCache(): Omit<UpdateCheck, 'auto'> {
-  try {
-    return (JSON.parse(localStorage.getItem(CACHE_KEY) ?? 'null') as Omit<UpdateCheck, 'auto'> | null) ?? {};
-  } catch {
-    return {};
-  }
+  return storageGetJson<Omit<UpdateCheck, 'auto'>>('local', CACHE_KEY) ?? {};
 }
 
-const autoOn = () => {
-  try {
-    return localStorage.getItem(AUTO_KEY) !== 'off';
-  } catch {
-    return true;
-  }
-};
+const autoOn = () => storageGet('local', AUTO_KEY) !== 'off';
 
 /**
  * The stored answer, refreshed from GitHub when `force`d or when automatic
@@ -108,11 +99,7 @@ export async function checkForUpdate(force = false, fetchFn: typeof fetch = fetc
     const error = e instanceof TypeError ? 'This browser could not reach GitHub.' : e instanceof Error ? e.message : String(e);
     next = { ...cached, checked: Date.now(), error };
   }
-  try {
-    localStorage.setItem(CACHE_KEY, JSON.stringify(next));
-  } catch {
-    // Ignore storage quota or private-mode errors.
-  }
+  storageSetJson('local', CACHE_KEY, next);
   return { auto, ...next };
 }
 
@@ -136,12 +123,8 @@ export function useNetuiUpdate() {
     available: latest && isNewer(latest.version, NETUI_VERSION) ? latest : undefined,
     checkNow: async () => qc.setQueryData(KEY, await checkForUpdate(true)),
     setAuto: async (on: boolean) => {
-      try {
-        if (on) localStorage.removeItem(AUTO_KEY);
-        else localStorage.setItem(AUTO_KEY, 'off');
-      } catch {
-        // Ignore storage quota or private-mode errors.
-      }
+      if (on) storageRemove('local', AUTO_KEY);
+      else storageSet('local', AUTO_KEY, 'off');
       qc.setQueryData(KEY, await checkForUpdate());
     },
   };
