@@ -98,8 +98,23 @@ function levelFromRule(dest: string[]): FilterLevel {
 function waysOut(fw: UciConfig, network: UciConfig | undefined, zone: string | undefined): string[] {
   const inet = zoneList(fw, network).filter((z) => z.internet).map((z) => z.name);
   const sorted = [...inet.filter((n) => n === 'wan'), ...inet.filter((n) => n !== 'wan')];
+  const anyWildcard =
+    !!zone &&
+    sectionsOfType(fw, 'forwarding').some(
+      (f) => bool(f.enabled, true) && (str(f.src) === '*' || str(f.src) === zone) && (str(f.dest) === '*' || inet.includes(str(f.dest) ?? '')),
+    );
   const m = zone ? policyMatrix(fw, undefined, network) : undefined;
-  const open = m ? sorted.filter((z) => z !== zone && m.cell(zone!, z).verdict === 'allow') : [];
+  const open = m
+    ? sorted.filter(
+        (z) =>
+          z !== zone &&
+          (m.cell(zone!, z).verdict === 'allow' ||
+            (anyWildcard &&
+              sectionsOfType(fw, 'forwarding').some(
+                (f) => bool(f.enabled, true) && (str(f.src) === '*' || str(f.src) === zone) && (str(f.dest) === '*' || str(f.dest) === z),
+              ))),
+      )
+    : [];
   return open.length ? open : sorted.slice(0, 1).concat(sorted.length ? [] : ['wan']);
 }
 

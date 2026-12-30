@@ -28,7 +28,9 @@ const denies = (r: UciSection) => str(r.action) === 'deny';
 function openToEveryone(rules: UciSection[]): boolean {
   for (const r of rules) {
     if (denies(r)) {
-      if ((str(r.int_addr) ?? ANY) === ANY && (str(r.ext_ports) ?? '0-65535') === '0-65535') return false;
+      if ((str(r.int_addr) ?? ANY) === ANY && (str(r.ext_ports) ?? '0-65535') === '0-65535' && (str(r.int_ports) ?? '0-65535') === '0-65535') {
+        return false;
+      }
     } else if (!single(r)) return true;
   }
   return true;
@@ -38,12 +40,16 @@ export function upnpPermissions(cfg: UciConfig): UpnpPermissions {
   const rules = sectionsOfType(cfg, 'perm_rule');
   const everyone = openToEveryone(rules);
   const mine = rules.filter((r) => NETUI_RULE.test(r['.name']) && str(r.action) === 'allow');
+  const catchAllDenyAt = rules.findIndex(
+    (r) => denies(r) && (str(r.int_addr) ?? ANY) === ANY && (str(r.ext_ports) ?? '0-65535') === '0-65535' && (str(r.int_ports) ?? '0-65535') === '0-65535',
+  );
+  const mineBlocked = catchAllDenyAt >= 0 && mine.some((r) => rules.indexOf(r) > catchAllDenyAt);
   // (Only netui's: another rule that allows more makes it hand-written.)
-  if (mine.length && !everyone && rules.every((r) => denies(r) || mine.includes(r))) {
+  if (mine.length && !everyone && !mineBlocked && rules.every((r) => denies(r) || mine.includes(r))) {
     return { mode: 'chosen', everyone, devices: mine.map((r) => ({ section: r['.name'], ip: (str(r.int_addr) ?? '').replace(/\/32$/, ''), name: str(r.comment) ?? '' })) };
   }
-  // Nothing but denials: nobody may open ports ("chosen", with no device yet).
-  if (rules.length > 0 && rules.every((r) => str(r.action) === 'deny')) return { mode: 'chosen', everyone, devices: [] };
+  // Nothing but denials covering everyone: nobody may open ports ("chosen", with no device yet).
+  if (!everyone && rules.length > 0 && rules.every((r) => str(r.action) === 'deny')) return { mode: 'chosen', everyone, devices: [] };
   const stock =
     rules.length === 0 ||
     rules.every((r) => (str(r.int_addr) ?? ANY) === ANY && ((str(r.action) === 'allow' && str(r.ext_ports) === '1024-65535') || (str(r.action) === 'deny' && str(r.ext_ports) === '0-65535')));

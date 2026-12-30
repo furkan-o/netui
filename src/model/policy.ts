@@ -58,10 +58,12 @@ function verdictOf(policy: string | undefined): Verdict {
 }
 
 export function zoneList(fw: UciConfig, network?: UciConfig): Zone[] {
-  return sectionsOfType(fw, 'zone').map((z) => {
-    const name = str(z.name) ?? z['.name'];
-    return { name, section: z['.name'], networks: list(z.network), internet: isUplinkZone(z, fw, network) };
-  });
+  return sectionsOfType(fw, 'zone')
+    .filter((z) => enabled(z))
+    .map((z) => {
+      const name = str(z.name) ?? z['.name'];
+      return { name, section: z['.name'], networks: list(z.network), internet: isUplinkZone(z, fw, network) };
+    });
 }
 
 /** The zone holding a network, if any. */
@@ -155,7 +157,14 @@ export function policyMatrix(fw: UciConfig, uiZone?: string, network?: UciConfig
 
 const isAccept = (s: UciSection) => (str(s.target) ?? '').toUpperCase() === 'ACCEPT';
 
-function allowsPort(s: UciSection, port: string): boolean {
+function allowsPort(s: UciSection, port: string, needProtos: string[]): boolean {
+  if (s.src_ip !== undefined || s.src_mac !== undefined || s.dest_ip !== undefined || s.ipset !== undefined) return false;
+  const protos = list(s.proto).flatMap((p) => p.toLowerCase().split(/[\s,]+/)).filter(Boolean);
+  const effective = protos.length ? protos : ['tcp', 'udp'];
+  const coversAll = effective.some((p) => p === 'all' || p === 'any' || p === '*' || p === 'tcpudp');
+  if (!coversAll && !needProtos.every((p) => effective.includes(p))) return false;
+  if (needProtos.includes('udp') && !needProtos.includes('tcp') && str(s.family) === 'ipv6') return false;
+  if (needProtos.includes('tcp') && str(s.family) && str(s.family) !== 'any') return false;
   return list(s.dest_port).some((p) => {
     const [a, b] = p.split(/[-:]/).map(Number);
     return a === Number(port) || (b !== undefined && a! <= Number(port) && Number(port) <= b);
@@ -170,10 +179,10 @@ export function essentialInputOps(fw: UciConfig, zone: string): UciOp[] {
   const input = sectionsOfType(fw, 'rule').filter((s) => str(s.src) === zone && !s.dest && isAccept(s) && enabled(s));
   const add = (values: Record<string, UciValue>): UciOp => ({ op: 'add', config: 'firewall', type: 'rule', values });
   const ops: UciOp[] = [];
-  if (!input.some((s) => allowsPort(s, '67'))) {
+  if (!input.some((s) => allowsPort(s, '67', ['udp']))) {
     ops.push(add({ name: `Allow-${zone}-DHCP`, src: zone, proto: 'udp', dest_port: '67-68', target: 'ACCEPT', family: 'ipv4' }));
   }
-  if (!input.some((s) => allowsPort(s, '53'))) {
+  if (!input.some((s) => allowsPort(s, '53', ['tcp', 'udp']))) {
     ops.push(add({ name: `Allow-${zone}-DNS`, src: zone, proto: ['tcp', 'udp'], dest_port: '53', target: 'ACCEPT' }));
   }
   return ops;
