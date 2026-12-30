@@ -200,20 +200,36 @@ define Package/netui-agent/postrm
 # with it to update this package): it goes with the package.
 keys=/etc/dropbear/authorized_keys
 mark='^ssh-ed25519 [A-Za-z0-9+/]+=* netui-gateway[[:space:]]*$$'
-if [ -f "$$keys" ] && grep -q -E "$$mark" "$$keys"; then
-	left=$$(grep -c -v -E "$$mark" "$$keys")
-	grep -v -E "$$mark" "$$keys" >"$$keys.netui"
-	if [ -z "$$left" ] || [ "$$(wc -l <"$$keys.netui")" != "$$left" ]; then
-		# Not read or not written out whole (a full disk): the file stays as it is.
-		rm -f "$$keys.netui"
-	elif [ -L "$$keys" ]; then
-		cat "$$keys.netui" >"$$keys"
-		rm -f "$$keys.netui"
-	elif [ "$$left" -eq 0 ]; then
-		rm -f "$$keys.netui" "$$keys"
-	else
-		chmod 600 "$$keys.netui" && mv -f "$$keys.netui" "$$keys"
+target="$$keys"
+linked=
+if [ -L "$$keys" ]; then
+	linked=1
+	target=$$(readlink -f "$$keys" 2>/dev/null) || target=
+fi
+if [ -n "$$target" ] && [ -f "$$target" ] && grep -q -E "$$mark" "$$target"; then
+	umask 077
+	lock=/var/run/netui-gateway-key.lock
+	i=0
+	while ! mkdir "$$lock" 2>/dev/null; do
+		i=$$((i + 1))
+		[ "$$i" -ge 20 ] && break
+		sleep 1
+	done
+	tmp="$$target.netui.$$$$"
+	left=$$(grep -c -v -E "$$mark" "$$target")
+	grep -v -E "$$mark" "$$target" >"$$tmp"
+	if [ -s "$$tmp" ] && [ -n "$$(tail -c 1 "$$tmp")" ]; then
+		printf '\n' >>"$$tmp"
 	fi
+	if [ -z "$$left" ] || [ "$$(wc -l <"$$tmp")" != "$$left" ]; then
+		# Not read or not written out whole (a full disk): the file stays as it is.
+		rm -f "$$tmp"
+	elif [ "$$left" -eq 0 ] && [ -z "$$linked" ]; then
+		rm -f "$$tmp" "$$target"
+	else
+		chmod 600 "$$tmp" && mv -f "$$tmp" "$$target"
+	fi
+	rmdir "$$lock" 2>/dev/null
 fi
 if [ -f /etc/netui-agent/monitor/undo.sh ]; then
 	echo "netui-agent: a netui gateway monitored this router (monitoring changed none of its settings)."

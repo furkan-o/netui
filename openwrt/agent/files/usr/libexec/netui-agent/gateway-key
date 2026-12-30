@@ -47,34 +47,50 @@ servers() {
 # The file without the gateway's line, then `$1` (if any) as the gateway's.
 write() {
 	umask 077
+	lock="/var/run/netui-gateway-key.lock"
+	i=0
+	while ! mkdir "$lock" 2>/dev/null; do
+		i=$((i + 1))
+		[ "$i" -ge 20 ] && return 1
+		sleep 1
+	done
 	tmp="$FILE.netui.$$"
 	kept=0
-	[ -f "$FILE" ] && kept=$(grep -c -v -E "$MARKED" "$FILE")
+	if [ -f "$FILE" ]; then
+		kept=$(grep -c -v -E "$MARKED" "$FILE")
+	fi
 	# A file that could not be read has no count: it stays as it is.
 	case "$kept" in
-		'' | *[!0-9]*) return 1 ;;
+		'' | *[!0-9]*) rmdir "$lock" 2>/dev/null; return 1 ;;
 	esac
-	: >"$tmp" || return 1
+	: >"$tmp" || { rmdir "$lock" 2>/dev/null; return 1; }
 	if [ "$kept" -gt 0 ]; then
-		grep -v -E "$MARKED" "$FILE" >>"$tmp" || { rm -f "$tmp"; return 1; }
+		grep -v -E "$MARKED" "$FILE" >>"$tmp" || { rm -f "$tmp"; rmdir "$lock" 2>/dev/null; return 1; }
+		# Ensure trailing newline before appending a new key.
+		[ -s "$tmp" ] && [ -n "$(tail -c 1 "$tmp")" ] && printf '\n' >>"$tmp"
 	fi
 	if [ -n "$1" ]; then
-		echo "$1 $MARK" >>"$tmp" || { rm -f "$tmp"; return 1; }
+		printf '%s %s\n' "$1" "$MARK" >>"$tmp" || { rm -f "$tmp"; rmdir "$lock" 2>/dev/null; return 1; }
 		kept=$((kept + 1))
 	fi
 	# Every line must have arrived: a full disk can write less than asked, and
 	# what is short here would replace the keys someone signs in with.
-	[ "$(wc -l <"$tmp")" -eq "$kept" ] || { rm -f "$tmp"; return 1; }
+	[ "$(wc -l <"$tmp")" -eq "$kept" ] || { rm -f "$tmp"; rmdir "$lock" 2>/dev/null; return 1; }
 	if [ -f "$FILE" ] && cmp -s "$tmp" "$FILE"; then
 		rm -f "$tmp"
+		rmdir "$lock" 2>/dev/null
 		return 0
 	fi
 	# Nothing left: no file, as before the gateway's key made one.
 	if [ "$kept" -eq 0 ] && [ -z "$linked" ]; then
 		rm -f "$tmp" "$FILE"
+		rmdir "$lock" 2>/dev/null
 		return 0
 	fi
-	chmod 600 "$tmp" && mv -f "$tmp" "$FILE" || { rm -f "$tmp"; return 1; }
+	chmod 600 "$tmp" && mv -f "$tmp" "$FILE"
+	rc=$?
+	rmdir "$lock" 2>/dev/null
+	return $rc
 }
 
 case "$1" in
@@ -95,9 +111,15 @@ hostkeys)
 	command -v dropbearkey >/dev/null || exit 3
 	pids=$(servers)
 	[ -n "$pids" ] || exit 3
-	# The key files dropbear runs with (-r), else the ones it uses by itself.
+	# The key files dropbear runs with (-r <file> or -r<file>), else the ones it uses by itself.
 	files=$(for pid in $pids; do
-		tr '\0' '\n' <"/proc/$pid/cmdline" 2>/dev/null | awk 'r { print; r = 0 } $0 == "-r" { r = 1 }'
+		cwd=$(readlink "/proc/$pid/cwd" 2>/dev/null)
+		tr '\0' '\n' <"/proc/$pid/cmdline" 2>/dev/null | awk -v cwd="$cwd" '
+			function norm(p) { return (p ~ /^\// || cwd == "") ? p : cwd "/" p }
+			r { print norm($0); r = 0; next }
+			$0 == "-r" { r = 1; next }
+			substr($0, 1, 2) == "-r" && length($0) > 2 { print norm(substr($0, 3)) }
+		'
 	done | sort -u)
 	[ -n "$files" ] || files=$(ls /etc/dropbear/dropbear_*_host_key 2>/dev/null)
 	echo "$files" | while IFS= read -r f; do

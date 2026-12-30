@@ -212,7 +212,7 @@ function cert_for(files, ips) {
 	writefile(CERT_STAMP, `${time()}\n`);
 	const crt = files.cert + '.new', key = files.key + '.new';
 	const make = (standard) => {
-		let cmd = `px5g selfsigned -der -days 3650 -newkey ec -pkeyopt ec_paramgen_curve:P-256 ` +
+		let cmd = `umask 077; px5g selfsigned -der -days 3650 -newkey ec -pkeyopt ec_paramgen_curve:P-256 ` +
 			`-keyout ${shellquote(key)} -out ${shellquote(crt)} ` +
 			`-subj /CN=netui-ap -addext extendedKeyUsage=serverAuth`;
 		for (let ip in ips)
