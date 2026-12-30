@@ -179,7 +179,7 @@ export function parseWgConf(text: string): WgConf | { error: string } {
   if (!isKey(peer.publickey)) return { error: 'The [Peer] PublicKey is missing or not a WireGuard key.' };
   if (peer.presharedkey && !isKey(peer.presharedkey)) return { error: 'The PresharedKey is not a WireGuard key.' };
   if (!addresses.some((a) => parseCidr(a))) return { error: 'The [Interface] has no IPv4 Address.' };
-  if (!ep || Number(ep[3]) > 65535) return { error: 'The [Peer] Endpoint must be host:port.' };
+  if (!ep || Number(ep[3]) < 1 || Number(ep[3]) > 65535) return { error: 'The [Peer] Endpoint must be host:port.' };
   if (!allowed.includes('0.0.0.0/0')) {
     return { error: 'This file does not send all traffic through the VPN (AllowedIPs has no 0.0.0.0/0).' };
   }

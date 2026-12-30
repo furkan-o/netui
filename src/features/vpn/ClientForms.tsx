@@ -191,7 +191,7 @@ export function ClientConfigModal({
         <>
           <Button
             onClick={() => {
-              void navigator.clipboard?.writeText(text).then(() => setCopied(true));
+              void navigator.clipboard?.writeText(text).then(() => setCopied(true)).catch(() => {});
             }}
           >
             <IconCopy size={14} /> {copied ? 'Copied' : 'Copy'}

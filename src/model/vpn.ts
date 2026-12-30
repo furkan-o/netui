@@ -267,16 +267,22 @@ export function nextPeerAddress(server: Pick<VpnServer, 'address' | 'prefix' | '
   if (!server.address || server.prefix === undefined) return null;
   const net = networkAddress(server.address, server.prefix)!;
   const used = new Set<number>([parseIPv4(server.address)!]);
+  const subnets: { address: string; prefix: number }[] = [];
   for (const p of server.peers) {
     for (const a of p.allowedIps) {
       const c = parseCidr(a);
-      if (c && c.prefix === 32) used.add(parseIPv4(c.address)!);
+      if (!c) continue;
+      if (c.prefix === 32) used.add(parseIPv4(c.address)!);
+      else subnets.push(c);
     }
   }
   const last = 2 ** (32 - server.prefix) - 2;
   for (let off = 1; off <= last; off++) {
-    const ip = parseIPv4(net)! + off;
-    if (!used.has(ip)) return formatIPv4(ip >>> 0);
+    const ip = (parseIPv4(net)! + off) >>> 0;
+    if (used.has(ip)) continue;
+    const text = formatIPv4(ip);
+    if (subnets.some((s) => inSubnet(text, s.address, s.prefix))) continue;
+    return text;
   }
   return null;
 }

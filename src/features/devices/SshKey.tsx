@@ -90,7 +90,7 @@ export function SshKey({ device }: { device: ManagedDevice }) {
             onFocus={(e) => e.currentTarget.select()}
           />
           {clipboard ? (
-            <Button onClick={() => void clipboard.writeText(line).then(() => setCopied(true))}>
+            <Button onClick={() => void clipboard.writeText(line).then(() => setCopied(true)).catch(() => {})}>
               <IconCopy size={14} /> {copied ? 'Copied' : 'Copy'}
             </Button>
           ) : (

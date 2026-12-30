@@ -25,7 +25,7 @@ export function formatBitrate(bytesPerSecond: number, digits = 1): string {
 
 /** Bytes/s as a tile-sized bit rate: "0", "840K", "12M", "1.2G". */
 export function compactRate(bytesPerSecond: number | null | undefined): string {
-  if (bytesPerSecond == null) return '—';
+  if (bytesPerSecond == null || !Number.isFinite(bytesPerSecond) || bytesPerSecond < 0) return '—';
   const bits = bytesPerSecond * 8;
   if (bits < 1000) return '0';
   const [v, unit] = bits >= 1e9 ? [bits / 1e9, 'G'] : bits >= 1e6 ? [bits / 1e6, 'M'] : [bits / 1e3, 'K'];

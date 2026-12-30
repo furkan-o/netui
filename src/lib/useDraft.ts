@@ -7,7 +7,7 @@ export function deepEqual(a: unknown, b: unknown): boolean {
   const ka = Object.keys(a);
   const kb = Object.keys(b);
   if (ka.length !== kb.length) return false;
-  return ka.every((k) => deepEqual((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k]));
+  return ka.every((k) => Object.hasOwn(b, k) && deepEqual((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k]));
 }
 
 /**
@@ -51,5 +51,6 @@ export function useDraft<T>(source: T | undefined) {
     setDraft((d) => (d === undefined ? d : typeof patch === 'function' ? patch(d) : { ...d, ...patch }));
   }, []);
 
-  return { draft, base: base.current, dirty, stale, reset, update, set: setDraft };
+  const effectiveStale = stale && source !== undefined && !deepEqual(source, base.current) && !deepEqual(source, draft);
+  return { draft, base: base.current, dirty, stale: effectiveStale, reset, update, set: setDraft };
 }

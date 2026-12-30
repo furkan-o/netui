@@ -2,6 +2,7 @@
 // the gateway or (through the gateway's relay) an adopted access point. The
 // router runs each install as a background job; poll the status.
 
+import { useRef } from 'preact/hooks';
 import { useQuery } from '@tanstack/react-query';
 import { call, getSession, read, RPC_OBJECT_NOT_FOUND, RpcError, UbusError, UbusStatus } from './ubus';
 import { DeviceError, relay } from './devices';
@@ -46,16 +47,33 @@ export function packagesUnsupported(e: unknown): boolean {
  * the plugin; any other error (an access point busy installing, a relay that
  * timed out) is asked again, or the list would stay broken until reopened.
  */
-export const usePackages = (mac?: string, enabled = true) =>
-  useQuery({
+export const usePackages = (mac?: string, enabled = true) => {
+  const stuckPolls = useRef(0);
+  return useQuery({
     queryKey: packagesKey(mac),
     enabled,
     retry: false,
     // Until a job has an exit code: it may not have recorded its pid yet.
+    // Cap polling if a job gets stuck with !running && exit === null.
     refetchInterval: (q) => {
       if (q.state.error) return packagesUnsupported(q.state.error) || getSession()?.readOnly ? false : 5_000;
       const j = q.state.data?.job;
-      return j && (j.running || j.exit === null) ? 2_000 : false;
+      if (!j) {
+        stuckPolls.current = 0;
+        return false;
+      }
+      if (j.running) {
+        stuckPolls.current = 0;
+        return 2_000;
+      }
+      if (j.exit === null) {
+        if (stuckPolls.current >= 15) return false;
+        stuckPolls.current += 1;
+        return 2_000;
+      }
+      stuckPolls.current = 0;
+      return false;
     },
     queryFn: () => packagesStatus(mac),
   });
+};

@@ -1,4 +1,4 @@
-import { useState } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
 import { HIDDEN_VALUE } from '../../api/uci';
 import { needsKey, wifiQrPayload, type Wlan } from '../../model/wifi';
 import { Modal } from '../../components/overlay';
@@ -6,9 +6,10 @@ import { QrCode } from '../../components/QrCode';
 import { Button } from '../../components/ui';
 
 /** Clipboard API where available (HTTPS); execCommand on plain HTTP, where it is not. */
-async function copyText(text: string): Promise<void> {
+async function copyText(text: string): Promise<boolean> {
   try {
     await navigator.clipboard.writeText(text);
+    return true;
   } catch {
     const ta = document.createElement('textarea');
     ta.value = text;
@@ -17,13 +18,21 @@ async function copyText(text: string): Promise<void> {
     ta.style.opacity = '0';
     document.body.append(ta);
     ta.select();
-    document.execCommand?.('copy');
+    const ok = document.execCommand?.('copy') ?? false;
     ta.remove();
+    return ok;
   }
 }
 
 function CopyRow({ label, value, mono }: { label: string; value: string; mono?: boolean }) {
   const [copied, setCopied] = useState(false);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(
+    () => () => {
+      if (timerRef.current) clearTimeout(timerRef.current);
+    },
+    [],
+  );
   return (
     <div class="flex min-h-9 items-center justify-between gap-3 py-1.5">
       <div class="min-w-0">
@@ -33,10 +42,14 @@ function CopyRow({ label, value, mono }: { label: string; value: string; mono?: 
       <Button
         aria-label={`Copy ${label.toLowerCase()}`}
         onClick={() =>
-          void copyText(value).then(() => {
-            setCopied(true);
-            setTimeout(() => setCopied(false), 1500);
-          })
+          void copyText(value)
+            .then((ok) => {
+              if (!ok) return;
+              setCopied(true);
+              if (timerRef.current) clearTimeout(timerRef.current);
+              timerRef.current = setTimeout(() => setCopied(false), 1500);
+            })
+            .catch(() => {})
         }
       >
         {copied ? 'Copied' : 'Copy'}

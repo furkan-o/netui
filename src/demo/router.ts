@@ -295,7 +295,8 @@ export class DemoRouter {
       this.sessions.delete(sid);
       return [0];
     }
-    if (session.readOnly && WRITES.has(`${object}.${method}`)) return [UbusStatus.PERMISSION_DENIED];
+    if (session.readOnly && (WRITES.has(`${object}.${method}`) || (object === 'file' && method === 'exec' && args.command !== '/usr/sbin/nlbw')))
+      return [UbusStatus.PERMISSION_DENIED];
     const handler = this.handler(object, method);
     if (!handler) return [UbusStatus.NOT_FOUND];
     try {
@@ -917,7 +918,8 @@ export class DemoRouter {
     const name = command.split('/').pop();
     if (name === 'ping') {
       if (!ip) return { code: 1, stderr: `ping: bad address '${target}'\n` };
-      const n = Number(params[1]) || 4;
+      const raw = Number(params[1]);
+      const n = Number.isFinite(raw) ? Math.min(20, Math.max(1, Math.floor(raw))) : 4;
       const times = Array.from({ length: n }, (_, i) => 9 + hash(i + target.length) * 6);
       const lines = times.map((ms, i) => `64 bytes from ${ip}: seq=${i} ttl=57 time=${ms.toFixed(3)} ms`);
       const min = Math.min(...times);

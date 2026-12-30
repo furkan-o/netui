@@ -59,17 +59,20 @@ export function isNewer(latest: string, current: string): boolean {
 }
 
 export async function fetchLatestRelease(fetchFn: typeof fetch = fetch): Promise<Release> {
+  const signal = typeof AbortSignal !== 'undefined' && 'timeout' in AbortSignal ? AbortSignal.timeout(10_000) : undefined;
   const res = await fetchFn(LATEST_API, {
     headers: { Accept: 'application/vnd.github+json' },
     credentials: 'omit',
     // GitHub does not need to know the router's address.
     referrerPolicy: 'no-referrer',
+    ...(signal ? { signal } : {}),
   });
   if (res.status === 403 || res.status === 429) throw new Error('GitHub is limiting requests from this address. Try again later.');
   if (!res.ok) throw new Error(`GitHub answered ${res.status}.`);
   const d = (await res.json()) as GithubRelease;
   const v = parseVersion(d.tag_name);
-  if (!v || d.draft || d.prerelease) throw new Error('GitHub sent no release netui can read.');
+  if (!v || d.draft || d.prerelease || typeof d.html_url !== 'string' || !d.html_url.startsWith('https://'))
+    throw new Error('GitHub sent no release netui can read.');
   return { version: v.join('.'), url: d.html_url, published: d.published_at ?? undefined };
 }
 
@@ -81,7 +84,13 @@ function readCache(): Omit<UpdateCheck, 'auto'> {
   }
 }
 
-const autoOn = () => localStorage.getItem(AUTO_KEY) !== 'off';
+const autoOn = () => {
+  try {
+    return localStorage.getItem(AUTO_KEY) !== 'off';
+  } catch {
+    return true;
+  }
+};
 
 /**
  * The stored answer, refreshed from GitHub when `force`d or when automatic
@@ -99,7 +108,11 @@ export async function checkForUpdate(force = false, fetchFn: typeof fetch = fetc
     const error = e instanceof TypeError ? 'This browser could not reach GitHub.' : e instanceof Error ? e.message : String(e);
     next = { ...cached, checked: Date.now(), error };
   }
-  localStorage.setItem(CACHE_KEY, JSON.stringify(next));
+  try {
+    localStorage.setItem(CACHE_KEY, JSON.stringify(next));
+  } catch {
+    // Ignore storage quota or private-mode errors.
+  }
   return { auto, ...next };
 }
 
@@ -123,8 +136,12 @@ export function useNetuiUpdate() {
     available: latest && isNewer(latest.version, NETUI_VERSION) ? latest : undefined,
     checkNow: async () => qc.setQueryData(KEY, await checkForUpdate(true)),
     setAuto: async (on: boolean) => {
-      if (on) localStorage.removeItem(AUTO_KEY);
-      else localStorage.setItem(AUTO_KEY, 'off');
+      try {
+        if (on) localStorage.removeItem(AUTO_KEY);
+        else localStorage.setItem(AUTO_KEY, 'off');
+      } catch {
+        // Ignore storage quota or private-mode errors.
+      }
       qc.setQueryData(KEY, await checkForUpdate());
     },
   };

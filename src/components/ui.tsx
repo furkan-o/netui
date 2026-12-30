@@ -405,14 +405,21 @@ export function Empty({ children }: { children: ComponentChildren }) {
 /** Thin horizontal usage bar. */
 /** `both`: download and upload together, in the brand's blue-to-cyan (as the dashboard's top clients). */
 export function Meter({ value, tone = 'accent' }: { value: number; tone?: Tone | 'both' }) {
+  const pct = Number.isFinite(value) ? Math.min(100, Math.max(0, value * 100)) : 0;
   return (
-    <div class="h-1.5 w-full overflow-hidden rounded-full bg-subtle" role="meter" aria-valuenow={Math.round(value * 100)}>
+    <div
+      class="h-1.5 w-full overflow-hidden rounded-full bg-subtle"
+      role="meter"
+      aria-valuemin={0}
+      aria-valuemax={100}
+      aria-valuenow={Math.round(pct)}
+    >
       <div
         class={cx(
           'h-full rounded-full transition-[width] duration-700',
           tone === 'both' ? 'bg-linear-to-r from-accent to-live' : tone === 'neutral' ? 'bg-muted' : DOT[tone],
         )}
-        style={{ width: `${Math.min(100, Math.max(0, value * 100))}%` }}
+        style={{ width: `${pct}%` }}
       />
     </div>
   );

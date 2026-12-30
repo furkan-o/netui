@@ -34,8 +34,11 @@ function hosts() {
 		return { error: 'The bridge table is not available' };
 	}
 	const r = rtnl.request(rtnl.const.RTM_GETNEIGH, rtnl.const.NLM_F_DUMP, { family: rtnl.const.AF_BRIDGE });
-	if (r == null)
+	if (r == null) {
+		if (!rtnl.error())
+			return { hosts: [] };
 		return { error: 'The bridge table is not available' };
+	}
 	const seen = {};
 	const wifi = {};
 	for (let e in r) {

@@ -16,7 +16,7 @@
     "test:watch": "vitest",
     "record-fixtures": "scripts/record-fixtures.sh",
     "package": "scripts/build-package.sh",
-    "deploy": "vite build && ssh root@$ROUTER_HOST 'mkdir -p /www/netui && rm -rf /www/netui/assets' && scp -O -r dist/* root@$ROUTER_HOST:/www/netui/",
+    "deploy": "npm run build && : \"${ROUTER_HOST:?Set ROUTER_HOST}\" && ssh \"root@$ROUTER_HOST\" 'rm -rf /www/netui.new && mkdir -p /www/netui.new' && scp -O -r dist/* \"root@$ROUTER_HOST:/www/netui.new/\" && ssh \"root@$ROUTER_HOST\" 'rm -rf /www/netui.old && { [ ! -d /www/netui ] || mv /www/netui /www/netui.old; } && mv /www/netui.new /www/netui && rm -rf /www/netui.old'",
     "record-fixtures:dev": "NETUI_CONTAINER=netui-openwrt scripts/record-fixtures.sh",
     "router:up": "mkdir -p dist && docker compose -f dev/openwrt/compose.yaml up -d --build && (dev/openwrt/wifi.sh || echo \"(no simulated WiFi)\")",
     "router:down": "docker compose -f dev/openwrt/compose.yaml --profile wifi down",

@@ -1,4 +1,4 @@
-import { useMemo } from 'preact/hooks';
+import { useEffect, useMemo, useRef } from 'preact/hooks';
 import type { IwinfoSurveyEntry, UciConfig } from '../../api/types';
 import { useCountryList, useFreqList, useRadioInfo, useSurvey, useTxPowerList } from '../../api/queries';
 import { useApply } from '../../api/useApply';
@@ -25,9 +25,6 @@ export function pct(x: number): string {
   return `${Math.round(x * 100)}%`;
 }
 
-/** Last two survey polls per interface, shared by every component showing a radio. */
-const surveys = new Map<string, { at: number; data: IwinfoSurveyEntry[] }[]>();
-
 /**
  * Utilization of a radio's in-use channel from iwinfo survey, polled every
  * 10 s. The counters are cumulative, so each poll is compared with the one
@@ -36,10 +33,18 @@ const surveys = new Map<string, { at: number; data: IwinfoSurveyEntry[] }[]>();
 export function useChannelLoad(radio: Radio): ChannelLoad | undefined {
   const dev = radio.enabled ? radio.ifname : undefined;
   const q = useSurvey(dev);
+  const surveysRef = useRef(new Map<string, { at: number; data: IwinfoSurveyEntry[] }[]>());
+  useEffect(() => {
+    if (!dev || !q.data) return;
+    const map = surveysRef.current;
+    const s = map.get(dev) ?? [];
+    if (s[s.length - 1]?.at !== q.dataUpdatedAt) map.set(dev, [...s.slice(-1), { at: q.dataUpdatedAt, data: q.data }]);
+  }, [dev, q.data, q.dataUpdatedAt]);
   if (!dev || !q.data) return undefined;
-  let s = surveys.get(dev) ?? [];
-  if (s[s.length - 1]?.at !== q.dataUpdatedAt) surveys.set(dev, (s = [...s.slice(-1), { at: q.dataUpdatedAt, data: q.data }]));
-  const [prev, cur] = s.length > 1 ? s : [undefined, s[0]];
+  const s = surveysRef.current.get(dev) ?? [];
+  const same = s[s.length - 1]?.at === q.dataUpdatedAt;
+  const cur = same ? s[s.length - 1] : { at: q.dataUpdatedAt, data: q.data };
+  const prev = same ? (s.length > 1 ? s[0] : undefined) : s[s.length - 1];
   return channelLoad(cur?.data, radio.live?.frequency, prev?.data);
 }
 

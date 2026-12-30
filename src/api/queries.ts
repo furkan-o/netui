@@ -224,7 +224,7 @@ export function useWifiState(opts: { assoc?: boolean; refetchInterval?: number }
   // routers, a client-mode interface the access point it joined.
   const devices = names.map((ifname, i) => {
     const info = infos[i]?.data;
-    const ap = !info?.mode || info.mode === 'Master';
+    const ap = info?.mode === 'Master';
     const status = hostapd[i]?.data;
     const running = status === undefined ? undefined : status?.status === 'ENABLED';
     return { ifname, info, stations: ap ? assocs[i]?.data : undefined, running };

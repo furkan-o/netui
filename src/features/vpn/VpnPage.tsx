@@ -38,7 +38,7 @@ function CopyButton({ text, label }: { text: string; label: string }) {
       aria-label={label}
       title={done ? 'Copied' : label}
       class="rounded p-1 text-muted hover:bg-hover hover:text-fg"
-      onClick={() => void navigator.clipboard?.writeText(text).then(() => setDone(true))}
+      onClick={() => void navigator.clipboard?.writeText(text).then(() => setDone(true)).catch(() => {})}
     >
       <IconCopy size={14} />
     </button>

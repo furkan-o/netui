@@ -4,7 +4,7 @@
 // the gateway's sync copies them to every adopted access point.
 
 import type { UciConfig } from '../api/types';
-import { sectionsOfType, str, type UciOp } from '../api/uci';
+import { bool, sectionsOfType, str, type UciOp } from '../api/uci';
 
 export interface Steering {
   /** Nudge dual-band clients to 5 GHz. */
@@ -62,7 +62,7 @@ export function steeringOps(next: Steering, usteer: UciConfig, wireless: UciConf
   const ops: UciOp[] = Object.keys(changed).length ? [{ op: 'set', config: 'usteer', section: s['.name'], values: changed }] : [];
   if (next.roaming && wireless && wnm) {
     for (const w of sectionsOfType(wireless, 'wifi-iface')) {
-      if (str(w.mode) !== 'ap' || str(w.disabled) === '1' || !isLan(w.network)) continue;
+      if ((str(w.mode) ?? 'ap') !== 'ap' || bool(w.disabled, false) || !isLan(w.network)) continue;
       if (str(w.bss_transition) !== '1' || str(w.ieee80211k) !== '1')
         ops.push({ op: 'set', config: 'wireless', section: w['.name'], values: { bss_transition: '1', ieee80211k: '1' } });
     }

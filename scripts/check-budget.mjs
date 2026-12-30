@@ -4,14 +4,26 @@
 // stylesheet and a modulepreload for every chunk the entry imports statically.
 // Lazy chunks (screens loaded with import()) are reported, not counted.
 import { readdirSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
 import { gzipSync } from 'node:zlib';
+
+function walk(dir) {
+  const out = [];
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const full = join(dir, entry.name);
+    if (entry.isDirectory()) out.push(...walk(full));
+    else if (entry.isFile()) out.push(full);
+  }
+  return out;
+}
 
 const BUDGET_KB = 190;
 const dir = 'dist/assets';
 const html = readFileSync('dist/index.html', 'utf8');
 const initial = new Set([...html.matchAll(/(?:src|href)="\.?\/?assets\/([^"]+\.(?:js|css))"/g)].map((m) => m[1]));
-const files = readdirSync(dir).filter((f) => /\.(js|css)$/.test(f));
+const files = walk(dir)
+  .map((full) => relative(dir, full).replaceAll('\\', '/'))
+  .filter((f) => /\.(js|css)$/.test(f));
 if (![...initial].some((f) => f.endsWith('.js'))) {
   console.error('No entry script found in dist/index.html.');
   process.exit(1);

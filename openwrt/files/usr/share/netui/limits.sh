@@ -66,8 +66,13 @@ const uci = require("uci").cursor();
 const mac_re = /^[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){5}$/;
 const DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
 
-// Mbit/s -> bytes per second; 0 for none.
-const rate = (v) => match(v ?? "", /^[0-9]+(\.[0-9]+)?$/) && +v > 0 ? int(+v * 125000) : 0;
+// Mbit/s -> bytes per second; 0 for none or out-of-range.
+const rate = (v) => {
+	if (!match(v ?? "", /^[0-9]+(\.[0-9]+)?$/))
+		return 0;
+	const n = +v;
+	return n > 0 && n <= 100000 ? int(n * 125000) : 0;
+};
 // A quarter second of burst keeps TCP from stalling at the limit.
 const burst = (r) => r / 4 > 32768 ? int(r / 4) : 32768;
 const down = [], up = [];

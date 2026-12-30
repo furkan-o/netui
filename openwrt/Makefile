@@ -133,6 +133,9 @@ rm -f "$${IPKG_INSTROOT}"/etc/rc.d/S96netui
 if [ -z "$${IPKG_INSTROOT}" ] && head -n 1 /etc/avahi/avahi-daemon.conf 2>/dev/null | grep -q '^# netui: discovery relay'; then
 	/etc/init.d/avahi-daemon stop 2>/dev/null
 	/etc/init.d/avahi-daemon disable 2>/dev/null
+	if [ -f /etc/avahi/avahi-daemon.conf.netui-orig ]; then
+		mv -f /etc/avahi/avahi-daemon.conf.netui-orig /etc/avahi/avahi-daemon.conf
+	fi
 fi
 [ -n "$${IPKG_INSTROOT}" ] || /etc/init.d/rpcd restart
 exit 0

@@ -38,8 +38,18 @@ const start = () => {
     return;
   }
   if (!pending) return render_(undefined);
-  void acceptHandoff(pending).then((ok) => render_(ok ? pending : undefined));
+  void acceptHandoff(pending)
+    .then((ok) => render_(ok ? pending : undefined))
+    .catch(() => render_(undefined));
 };
 
-if (import.meta.env.MODE === 'demo') void import('./demo').then((m) => (m.installDemo(), start()));
+if (import.meta.env.MODE === 'demo')
+  void import('./demo')
+    .then((m) => {
+      m.installDemo();
+      start();
+    })
+    .catch((err) => {
+      document.getElementById('app')!.textContent = `Could not start demo: ${err instanceof Error ? err.message : String(err)}`;
+    });
 else start();
