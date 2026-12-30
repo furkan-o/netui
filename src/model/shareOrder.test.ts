@@ -71,4 +71,16 @@ describe('blocks win over shares', () => {
     expect(level(off)).toBe('all');
     expect(level(apply(off, blockOps(laptop.mac, 'laptop', { ...rule, enabled: false }, off)))).toBe('none');
   });
+
+  it('moves VPN skip ACCEPT rules (and kill/nov6 behind them) after a new block', () => {
+    const fw = apply(f.uci.firewall(), [
+      { op: 'add', config: 'firewall', type: 'rule', name: 'netui_vpnclient_pass', values: { name: 'skip', src: 'lan', dest: 'wan', proto: 'all', target: 'ACCEPT', dest_ip: ['203.0.113.1'] } },
+      { op: 'add', config: 'firewall', type: 'rule', name: 'netui_vpnclient_kill', values: { name: 'kill', src: 'lan', dest: 'wan', proto: 'all', target: 'REJECT' } },
+    ]);
+    const after = apply(fw, blockOps(laptop.mac, 'laptop', undefined, fw));
+    const names = Object.entries(after).sort((a, b) => (a[1]['.index'] ?? 0) - (b[1]['.index'] ?? 0)).map(([k]) => k);
+    const blk = normalizeBlockRules(after).find((b) => b.macs.includes(laptop.mac))!.section;
+    expect(names.indexOf(blk)).toBeLessThan(names.indexOf('netui_vpnclient_pass'));
+    expect(names.indexOf('netui_vpnclient_pass')).toBeLessThan(names.indexOf('netui_vpnclient_kill'));
+  });
 });

@@ -294,8 +294,8 @@ describe('VPN client config', () => {
       target: 'REJECT',
       src_mac: ['02:42:c0:a8:01:c9'],
     });
-    // Skipped addresses are let through first.
-    expect(out.firewall.netui_vpnclient_pass).toMatchObject({ dest_ip: ['2001:db8::1'], target: 'ACCEPT' });
+    // Skipped addresses are let through first, scoped to the chosen device(s).
+    expect(out.firewall.netui_vpnclient_pass).toMatchObject({ dest_ip: ['2001:db8::1'], target: 'ACCEPT', src_mac: ['02:42:c0:a8:01:c9'] });
     const fw = order(out.firewall);
     expect(fw.indexOf('netui_vpnclient_nov6')).toBeGreaterThan(fw.indexOf('netui_vpnclient_pass'));
     // No routing rule refuses anyone's IPv6 in this mode.
@@ -304,6 +304,7 @@ describe('VPN client config', () => {
     const v = normalizeVpnClient(out.network, out.firewall, undefined, undefined, 0, out.dhcp)!;
     out = staged(out, editClientOps(v, { ...clientDraft(v, (ip) => (ip === '192.168.1.201' ? '02:42:c0:a8:01:c9' : undefined)), enabled: false }, out));
     expect(out.firewall.netui_vpnclient_nov6!.enabled).toBe('0');
+    expect(out.firewall.netui_vpnclient_pass!.enabled).toBe('0');
     // A device whose MAC is unknown cannot be matched for IPv6.
     const noMac = staged(c, createClientOps(conf(), { ...d, devices: [{ ip: '192.168.1.201' }] }, c));
     expect(noMac.firewall.netui_vpnclient_nov6).toBeUndefined();

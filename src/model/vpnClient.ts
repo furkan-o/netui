@@ -589,10 +589,12 @@ function modeSections(d: ClientDraft, ipv6: boolean, firewall: UciConfig, dns: s
   };
   // Chosen devices' IPv6 to the internet (never in the tunnel) while it is on.
   const blockV6 = d.mode === 'some' && macs.length > 0;
+  // Multi-WAN: past mwan3, except what skips the VPN (that keeps its failover).
+  const off: Record<string, UciValue> = d.enabled ? {} : { enabled: '0' };
   const pass: string[] = [];
   if (d.killSwitch || blockV6) {
     const accept = (name: string, what: string, values: Record<string, UciValue>) => {
-      fw(name, 'rule', { name: `netui: skip the VPN: ${what}`, src: lan, dest: wan, proto: 'all', target: 'ACCEPT', ...values });
+      fw(name, 'rule', { name: `netui: skip the VPN: ${what}`, ...chosen({ src: lan, dest: wan, proto: 'all', target: 'ACCEPT', ...values }), ...off });
       pass.push(name);
     };
     // Every address listed, IPv6 too: the refusing rules below would refuse it.
@@ -630,8 +632,6 @@ function modeSections(d: ClientDraft, ipv6: boolean, firewall: UciConfig, dns: s
     out[clientSection.kill] = { config: 'firewall', type: 'rule', values, after: pass };
   }
 
-  // Multi-WAN: past mwan3, except what skips the VPN (that keeps its failover).
-  const off: Record<string, UciValue> = d.enabled ? {} : { enabled: '0' };
   const past = (name: string, family: 'ipv4' | 'ipv6', set: string) => {
     const skipped = addrs.filter((e) => (e.kind === 'ip6') === (family === 'ipv6')).map((e) => `!${withPrefix(e)}`);
     fw(name, 'rule', {
