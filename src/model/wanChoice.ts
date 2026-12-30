@@ -17,18 +17,27 @@
 import type { UciConfig } from '../api/types';
 import { diffSection, list, sectionsOfType, str, type UciOp } from '../api/uci';
 import { frameMac, type Client } from './clients';
-import { isDeviceRule, isTailnetRule, keepRulesFirst, ruleName, v6RuleName, WAN_CHOICES, type DeviceWan, type WanChoice } from './wanRules';
+import { isDeviceRule, isTailnetRule, keepRulesFirst, readWanChoice, ruleName, v6RuleName, WAN_CHOICES, type DeviceWan, type WanChoice } from './wanRules';
 
 export * from './wanRules';
 
 /** Choices that put WAN2 first: IPv6 (WAN1 only) would bypass them. */
 export const blocksIpv6 = (choice: WanChoice) => choice === 'wan2' || choice === 'wan2_only';
 
-function v6Ops(choice: WanChoice, mac: string, fw: UciConfig | undefined): UciOp[] {
+/** The MAC the router sees frames from (for a client behind a repeater, the repeater's link MAC). */
+export function wireMac(c: Client, allClients?: Client[]): string {
+  if (c.via) {
+    const rep = allClients?.find((x) => x.mac === c.via!.mac);
+    return rep ? frameMac(rep) : c.via.mac;
+  }
+  return frameMac(c);
+}
+
+function v6Ops(choice: WanChoice, mac: string, fw: UciConfig | undefined, keepIfShared = false): UciOp[] {
   if (!fw) return [];
   const name = v6RuleName(mac);
   const have = fw[name];
-  if (!blocksIpv6(choice)) return have ? [{ op: 'delete', config: 'firewall', section: name }] : [];
+  if (!blocksIpv6(choice)) return have && !keepIfShared ? [{ op: 'delete', config: 'firewall', section: name }] : [];
   const zones = sectionsOfType(fw, 'zone');
   // The zone called wan, else the one WAN1 is in (a renamed internet zone).
   const dest = str((zones.find((z) => str(z.name) === 'wan') ?? zones.find((z) => list(z.network).includes('wan')))?.name);
@@ -65,10 +74,15 @@ function ruleValues(choice: Exclude<WanChoice, 'auto'>, ip: string) {
  * a reservation for the address it matches, the rule order, and (with `fw`)
  * its IPv6 block when WAN2 comes first.
  */
-export function wanChoiceOps(choice: WanChoice, c: Client, mwan3: UciConfig, dhcp: UciConfig, fw?: UciConfig): UciOp[] {
+export function wanChoiceOps(choice: WanChoice, c: Client, mwan3: UciConfig, dhcp: UciConfig, fw?: UciConfig, allClients?: Client[]): UciOp[] {
   const name = ruleName(c.mac);
   const rule = mwan3[name];
-  if (choice === 'auto') return [...(rule ? [{ op: 'delete' as const, config: 'mwan3' as const, section: name }] : []), ...v6Ops(choice, frameMac(c), fw)];
+  const fmac = wireMac(c, allClients);
+  // Another device behind the same repeater may still need the shared IPv6 block rule.
+  const keepSharedV6 =
+    !!allClients &&
+    allClients.some((other) => other.mac !== c.mac && wireMac(other, allClients) === fmac && blocksIpv6(readWanChoice(mwan3, other.mac).choice));
+  if (choice === 'auto') return [...(rule ? [{ op: 'delete' as const, config: 'mwan3' as const, section: name }] : []), ...v6Ops(choice, fmac, fw, keepSharedV6)];
   const ip = wanAddress(c)!;
   const ops: UciOp[] = [];
 
@@ -81,7 +95,7 @@ export function wanChoiceOps(choice: WanChoice, c: Client, mwan3: UciConfig, dhc
   else ops.push({ op: 'add', config: 'mwan3', type: 'rule', name, values: ruleValues(choice, ip) });
   // Tailscale's bypass rules count as ours, so they stay in front.
   ops.push(...keepRulesFirst(mwan3, (n) => isDeviceRule(n) || isTailnetRule(n), !rule));
-  ops.push(...v6Ops(choice, frameMac(c), fw));
+  ops.push(...v6Ops(choice, fmac, fw, keepSharedV6));
   return ops;
 }
 

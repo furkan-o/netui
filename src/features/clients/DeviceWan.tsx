@@ -6,8 +6,9 @@ import { useUci } from '../../api/queries';
 import { getSession } from '../../api/ubus';
 import { useApply } from '../../api/useApply';
 import type { Client } from '../../model/clients';
+import { useClients } from '../../model/hooks';
 import { readMultiWan } from '../../model/multiwan';
-import { blocksIpv6, readWanChoice, v6RuleName, validateWanChoice, WAN_CHOICES, wanChoiceOps, wanRuleStale, type WanChoice } from '../../model/wanChoice';
+import { blocksIpv6, readWanChoice, v6RuleName, validateWanChoice, WAN_CHOICES, wanChoiceOps, wanRuleStale, wireMac, type WanChoice } from '../../model/wanChoice';
 import { useDraft } from '../../lib/useDraft';
 import { Banner, Button, FormSection } from '../../components/ui';
 
@@ -17,6 +18,7 @@ export function DeviceWan({ c, returnTo }: { c: Client; returnTo: string }) {
   const mwan3 = useUci('mwan3');
   const dhcp = useUci('dhcp');
   const firewall = useUci('firewall');
+  const { clients: allClients } = useClients();
   const current = useMemo(() => (mwan3.data ? readWanChoice(mwan3.data, c.mac) : undefined), [mwan3.data, c.mac]);
   const source = useMemo(() => (current ? { choice: current.choice } : undefined), [current]);
   const { draft, dirty, reset, update } = useDraft<{ choice: WanChoice } | undefined>(source);
@@ -26,7 +28,7 @@ export function DeviceWan({ c, returnTo }: { c: Client; returnTo: string }) {
   const admin = !getSession()?.readOnly;
   const error = validateWanChoice(draft.choice, c);
   // A device sent to WAN2 before its IPv6 block existed: applying again adds it.
-  const noV6Block = !!firewall.data && blocksIpv6(current.choice) && !firewall.data[v6RuleName(c.mac)];
+  const noV6Block = !!firewall.data && blocksIpv6(current.choice) && !firewall.data[v6RuleName(wireMac(c, allClients))];
   const stale = wanRuleStale(current, c) || noV6Block;
 
   return (
@@ -69,6 +71,11 @@ export function DeviceWan({ c, returnTo }: { c: Client; returnTo: string }) {
           {error}
         </p>
       )}
+      {c.via && blocksIpv6(draft.choice) && (
+        <p class="py-1 text-xs text-warn" role="status">
+          This device sits behind a repeater ({c.via.name}): blocking IPv6 applies to the repeater and every device behind it.
+        </p>
+      )}
       {admin && (
         <div class="flex justify-end gap-2 py-3">
           <Button onClick={reset} disabled={!dirty || apply.busy}>
@@ -77,7 +84,7 @@ export function DeviceWan({ c, returnTo }: { c: Client; returnTo: string }) {
           <Button
             variant="primary"
             disabled={(!dirty && !stale) || !!error || apply.busy}
-            onClick={() => apply.start(wanChoiceOps(draft.choice, c, mwan3.data!, dhcp.data!, firewall.data), { returnTo })}
+            onClick={() => apply.start(wanChoiceOps(draft.choice, c, mwan3.data!, dhcp.data!, firewall.data, allClients), { returnTo })}
           >
             Apply
           </Button>

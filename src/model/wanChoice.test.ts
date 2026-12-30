@@ -102,6 +102,20 @@ describe('per-device WAN (multi-WAN)', () => {
     const ops = removeMultiWanOps({ network: wrxFixtures('plain').uci.network(), firewall: r.current('firewall')!, mwan3: r.current('mwan3')!, sw: { ports: [] } as never });
     expect(ops).toContainEqual({ op: 'delete', config: 'firewall', section: v6RuleName(tv.mac) });
   });
+
+  it('keeps the shared repeater IPv6 block until the last sibling leaves WAN2', () => {
+    const rep = 'de:ad:be:ef:00:01';
+    const a: Client = { ...tv, mac: 'aa:bb:cc:00:11:22', ip: '192.168.1.50', via: { mac: rep, name: 'Repeater', age: 1 } };
+    const b: Client = { ...pc, mac: 'aa:bb:cc:00:11:33', ip: '192.168.1.51', via: { mac: rep, name: 'Repeater', age: 1 } };
+    const r = new FakeRouter({ mwan3: mwan3(), dhcp: dhcp(), firewall: wrxFixtures('plain').uci.firewall() });
+    stageOn(r, wanChoiceOps('wan2', a, r.current('mwan3')!, r.current('dhcp')!, r.current('firewall'), [a, b]));
+    stageOn(r, wanChoiceOps('wan2_only', b, r.current('mwan3')!, r.current('dhcp')!, r.current('firewall'), [a, b]));
+    expect(r.current('firewall')![v6RuleName(rep)]).toBeDefined();
+    stageOn(r, wanChoiceOps('auto', a, r.current('mwan3')!, r.current('dhcp')!, r.current('firewall'), [a, b]));
+    expect(r.current('firewall')![v6RuleName(rep)]).toBeDefined();
+    stageOn(r, wanChoiceOps('auto', b, r.current('mwan3')!, r.current('dhcp')!, r.current('firewall'), [a, b]));
+    expect(r.current('firewall')![v6RuleName(rep)]).toBeUndefined();
+  });
 });
 
 
