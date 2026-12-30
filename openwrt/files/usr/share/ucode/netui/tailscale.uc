@@ -91,8 +91,15 @@ function up(extra) {
 			return { code: -1, out: `not a flag: ${f}` };
 	let r = run(`${CLI} up ${join(' ', flags)}`);
 	const again = r.code != 0 ? suggested(r.out) : null;
-	if (again)
-		r = run(`${CLI} up ${join(' ', again)}`);
+	if (again) {
+		const retry = [...again];
+		for (let f in extra ?? []) {
+			const k = split(f, '=')[0];
+			if (!length(filter(retry, (x) => split(x, '=')[0] == k)))
+				push(retry, f);
+		}
+		r = run(`${CLI} up ${join(' ', retry)}`);
+	}
 	return r;
 }
 
