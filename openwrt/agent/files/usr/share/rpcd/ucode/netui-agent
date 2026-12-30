@@ -46,7 +46,7 @@
 
 'use strict';
 
-import { readfile, writefile, mkdir, unlink, access, popen, lsdir, chmod } from 'fs';
+import { readfile, writefile, mkdir, unlink, rename, access, popen, lsdir, chmod } from 'fs';
 import { cursor } from 'uci';
 import { connect } from 'ubus';
 
@@ -85,17 +85,41 @@ function sh(cmd) {
 	return trim(out);
 }
 
+function write_atomic(path, text, mode) {
+	const tmp = `${path}.new`;
+	writefile(tmp, '');
+	if (mode != null)
+		chmod(tmp, mode);
+	const wrote = writefile(tmp, text);
+	if (wrote == null || wrote != length(text)) {
+		unlink(tmp);
+		return false;
+	}
+	if (!rename(tmp, path)) {
+		unlink(tmp);
+		return false;
+	}
+	return true;
+}
+
+function read_json(path) {
+	try {
+		const raw = readfile(path);
+		return raw ? json(raw) : null;
+	}
+	catch (e) {
+		return null;
+	}
+}
+
 function adopted() {
-	const raw = readfile(STATE);
-	return raw ? json(raw) : null;
+	return read_json(STATE);
 }
 
 // The state holds the key: root only.
 function save_state(state) {
 	mkdir('/etc/netui-agent', 0700);
-	writefile(STATE, '');
-	chmod(STATE, 0600);
-	writefile(STATE, sprintf('%J\n', state));
+	return write_atomic(STATE, sprintf('%J\n', state), 0600);
 }
 
 const KEY = /^[A-Za-z0-9]{32,64}$/;
@@ -171,7 +195,7 @@ const CERT_NAMES = 2;
 // and uhttpd restarts to use it; false when it already did; null on failure.
 function cert_for(files, ips) {
 	const want = join(' ', sort([...ips]));
-	const state = json(readfile(CERT_STATE) ?? 'null');
+	const state = read_json(CERT_STATE);
 	if (state?.ips == want && state?.names == CERT_NAMES && access(files.cert))
 		return false;
 	const crt = files.cert + '.new', key = files.key + '.new';
@@ -196,8 +220,13 @@ function cert_for(files, ips) {
 		return null;
 	}
 	chmod(key, 0600);
-	system(`mv ${shellquote(key)} ${shellquote(files.key)} && mv ${shellquote(crt)} ${shellquote(files.cert)}`);
-	writefile(CERT_STATE, sprintf('%J\n', { ips: want, names: CERT_NAMES }));
+	if (system(`mv -f ${shellquote(key)} ${shellquote(files.key)} && mv -f ${shellquote(crt)} ${shellquote(files.cert)}`) != 0) {
+		unlink(crt);
+		unlink(key);
+		return null;
+	}
+	mkdir('/etc/netui-agent', 0700);
+	write_atomic(CERT_STATE, sprintf('%J\n', { ips: want, names: CERT_NAMES }), 0600);
 	// After this reply: the restart drops the connection it travels on.
 	system('(sleep 1; /etc/init.d/uhttpd restart) >/dev/null 2>&1 &');
 	return true;

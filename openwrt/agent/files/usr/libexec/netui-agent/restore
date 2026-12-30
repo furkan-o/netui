@@ -16,12 +16,21 @@ dir=/etc/netui-agent/before
 
 cp -p "$dir"/config/* /etc/config/ || exit 1
 
-# root's password: its line in /etc/shadow, written in place (keeps the file's mode).
+# root's password: its line in /etc/shadow, written atomically with preserved mode.
 if [ -s "$dir/shadow-root" ]; then
-	line=$(cat "$dir/shadow-root")
-	awk -v line="$line" 'BEGIN { FS = ":" } $1 == "root" { print line; next } { print }' /etc/shadow >"$dir/shadow.new" &&
-		[ -s "$dir/shadow.new" ] && cat "$dir/shadow.new" >/etc/shadow
-	rm -f "$dir/shadow.new"
+	LINE=$(cat "$dir/shadow-root")
+	export LINE
+	umask 077
+	cp -p /etc/shadow /etc/shadow.netui.new || exit 1
+	if awk 'BEGIN { FS = ":" } $1 == "root" { print ENVIRON["LINE"]; next } { print }' /etc/shadow >/etc/shadow.netui.new &&
+		[ -s /etc/shadow.netui.new ] &&
+		mv -f /etc/shadow.netui.new /etc/shadow; then
+		:
+	else
+		rm -f /etc/shadow.netui.new
+		exit 1
+	fi
+	unset LINE
 fi
 
 # uhttpd's certificate: the one it had, else none, so uhttpd makes a fresh one
@@ -29,7 +38,7 @@ fi
 for f in crt key; do
 	path=$(cat "$dir/uhttpd.$f.path" 2>/dev/null)
 	if [ -n "$path" ] && [ -f "$dir/uhttpd.$f" ]; then
-		cp -p "$dir/uhttpd.$f" "$path"
+		cp -p "$dir/uhttpd.$f" "$path" || exit 1
 	else
 		path=$(uci -q get "uhttpd.main.$([ $f = crt ] && echo cert || echo key)")
 		rm -f "${path:-/etc/uhttpd.$f}"

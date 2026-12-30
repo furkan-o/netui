@@ -82,17 +82,37 @@ function sh(cmd, max_bytes) {
 	return trim(out);
 }
 
+function write_atomic(path, text, mode) {
+	const tmp = `${path}.new`;
+	writefile(tmp, '');
+	if (mode != null)
+		chmod(tmp, mode);
+	const wrote = writefile(tmp, text);
+	if (wrote == null || wrote != length(text)) {
+		unlink(tmp);
+		return false;
+	}
+	if (!rename(tmp, path)) {
+		unlink(tmp);
+		return false;
+	}
+	return true;
+}
+
 function load_registry() {
-	return json(readfile(REGISTRY) ?? '{"devices":{}}');
+	try {
+		const raw = readfile(REGISTRY);
+		const parsed = raw ? json(raw) : { devices: {} };
+		return type(parsed) == 'object' ? parsed : { devices: {} };
+	}
+	catch (e) {
+		return { devices: {} };
+	}
 }
 
 function save_registry(reg) {
 	mkdir('/etc/netui', 0700);
-	// Created private before the credentials go in.
-	if (!readfile(REGISTRY))
-		writefile(REGISTRY, '');
-	chmod(REGISTRY, 0600);
-	writefile(REGISTRY, sprintf('%.J\n', reg));
+	return write_atomic(REGISTRY, sprintf('%.J\n', reg), 0600);
 }
 
 // Where new devices wait for approval, the firewall script approves the
@@ -106,17 +126,21 @@ function approval_changed() {
 }
 
 function sessions() {
-	return json(readfile(`${RUN}/sessions.json`) ?? '{}');
+	try {
+		const raw = readfile(`${RUN}/sessions.json`);
+		const parsed = raw ? json(raw) : {};
+		return type(parsed) == 'object' ? parsed : {};
+	}
+	catch (e) {
+		return {};
+	}
 }
 
 // { mac: { sid, ip } }: a session and the address that proved it is that
 // device (see verified()). Anything else (an older format) counts as none.
 function save_sessions(s) {
 	mkdir(RUN, 0700);
-	if (!readfile(`${RUN}/sessions.json`))
-		writefile(`${RUN}/sessions.json`, '');
-	chmod(`${RUN}/sessions.json`, 0600);
-	writefile(`${RUN}/sessions.json`, sprintf('%J', s));
+	return write_atomic(`${RUN}/sessions.json`, sprintf('%J', s), 0600);
 }
 
 // Whatever answers on port 80 may not be rpcd: a bad reply is no reply.
