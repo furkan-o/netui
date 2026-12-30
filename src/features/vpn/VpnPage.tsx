@@ -1,8 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { lazy, Suspense } from 'preact/compat';
 import { firstError, useUci, useWgInstances } from '../../api/queries';
-import type { UciConfig } from '../../api/types';
-import { sectionsOfType } from '../../api/uci';
 import { InstallAddon, NotInstalled } from '../../components/InstallAddon';
 import { RPC_OBJECT_NOT_FOUND, RpcError, UbusError, UbusStatus } from '../../api/ubus';
 import { useApply } from '../../api/useApply';
@@ -13,7 +11,6 @@ import {
   addPeerOps,
   newServerDraft,
   normalizeVpn,
-  peerType,
   removePeerOps,
   setPeerEnabledOps,
   takenSubnets,
@@ -237,31 +234,27 @@ function EmptyState({ onCreate, disabled, noWireguard }: { onCreate: () => void;
 
 /**
  * Hold a new client's keys until the apply that adds it is over: confirmed
- * (the router's config, re-read after apply, has the peer) shows them once;
+ * shows them once (set via onConfirmed, never racing a stale refetch);
  * anything else (discard, rollback, staging error) drops them.
  */
-function usePendingClient(network: { data?: UciConfig; isFetching: boolean }, busy: boolean) {
+function usePendingClient(busy: boolean) {
   const [pending, setPending] = useState<PendingClient | null>(null);
   const [ready, setReady] = useState(false);
   const [dropped, setDropped] = useState(false);
   const sawBusy = useRef(false);
+  const confirmed = useRef(false);
 
   useEffect(() => {
-    if (!pending || ready) return;
+    if (!pending || ready || confirmed.current) return;
     if (busy) {
       sawBusy.current = true;
       return;
     }
-    if (!sawBusy.current || network.isFetching) return;
+    if (!sawBusy.current) return;
     sawBusy.current = false;
-    const cfg = network.data;
-    const added = cfg && sectionsOfType(cfg, peerType(pending.iface)).some((s) => s.public_key === pending.publicKey);
-    if (added) setReady(true);
-    else {
-      setPending(null);
-      setDropped(true);
-    }
-  }, [pending, ready, busy, network.data, network.isFetching]);
+    setPending(null);
+    setDropped(true);
+  }, [pending, ready, busy]);
 
   return {
     pending,
@@ -269,11 +262,19 @@ function usePendingClient(network: { data?: UciConfig; isFetching: boolean }, bu
     dropped,
     begin(c: PendingClient) {
       sawBusy.current = false;
+      confirmed.current = false;
       setDropped(false);
       setReady(false);
       setPending(c);
     },
+    confirm() {
+      confirmed.current = true;
+      sawBusy.current = false;
+      setReady(true);
+    },
     clear() {
+      confirmed.current = false;
+      sawBusy.current = false;
       setPending(null);
       setReady(false);
       setDropped(false);
@@ -293,7 +294,7 @@ export function VpnPage() {
   const apply = useApply();
   const [panel, setPanel] = useState<Panel>(null);
   const [removing, setRemoving] = useState<{ server: VpnServer; peer: VpnPeer } | null>(null);
-  const client = usePendingClient(network, apply.busy);
+  const client = usePendingClient(apply.busy);
   const exposure = useWanExposure();
 
   const nowS = Math.floor(Date.now() / 1000);
@@ -429,7 +430,7 @@ export function VpnPage() {
             client.begin(c);
             // Only the public half goes to the router.
             const { privateKey: _secret, serverPublicKey: _server, iface, ...peer } = c;
-            void apply.start(addPeerOps(iface, peer, net), PLAN);
+            void apply.start(addPeerOps(iface, peer, net), { ...PLAN, onConfirmed: () => client.confirm() });
           }}
         />
       )}
