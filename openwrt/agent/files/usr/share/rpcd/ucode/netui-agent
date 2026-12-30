@@ -191,6 +191,10 @@ const CERT_NAMES = 2;
 //   name to mbedtls).
 // - DNS:<address>, which mbedtls up to 3.6.7 accepts for the address, for a
 //   gateway whose netui only knows that form.
+const CERT_COOLDOWN_S = 10;
+const CERT_STAMP = '/var/run/netui-agent/cert.stamp';
+const CERT_LOCK = '/var/run/netui-agent/cert.lock';
+
 // One name per -addext, as px5g wants them. Returns true when it was replaced,
 // and uhttpd restarts to use it; false when it already did; null on failure.
 function cert_for(files, ips) {
@@ -198,6 +202,14 @@ function cert_for(files, ips) {
 	const state = read_json(CERT_STATE);
 	if (state?.ips == want && state?.names == CERT_NAMES && access(files.cert))
 		return false;
+	// Throttle unauthenticated regeneration attempts to prevent rpcd/uhttpd DoS.
+	mkdir('/var/run/netui-agent', 0700);
+	const last = +(trim(readfile(CERT_STAMP) ?? '') || 0);
+	if (time() - last < CERT_COOLDOWN_S)
+		return access(files.cert) ? false : null;
+	if (!mkdir(CERT_LOCK, 0700))
+		return access(files.cert) ? false : null;
+	writefile(CERT_STAMP, `${time()}\n`);
 	const crt = files.cert + '.new', key = files.key + '.new';
 	const make = (standard) => {
 		let cmd = `px5g selfsigned -der -days 3650 -newkey ec -pkeyopt ec_paramgen_curve:P-256 ` +
@@ -217,24 +229,40 @@ function cert_for(files, ips) {
 	if (!make(true) && !make(false)) {
 		unlink(crt);
 		unlink(key);
+		system(`rmdir ${shellquote(CERT_LOCK)} >/dev/null 2>&1`);
 		return null;
 	}
 	chmod(key, 0600);
 	if (system(`mv -f ${shellquote(key)} ${shellquote(files.key)} && mv -f ${shellquote(crt)} ${shellquote(files.cert)}`) != 0) {
 		unlink(crt);
 		unlink(key);
+		system(`rmdir ${shellquote(CERT_LOCK)} >/dev/null 2>&1`);
 		return null;
 	}
 	mkdir('/etc/netui-agent', 0700);
 	write_atomic(CERT_STATE, sprintf('%J\n', { ips: want, names: CERT_NAMES }), 0600);
+	system(`rmdir ${shellquote(CERT_LOCK)} >/dev/null 2>&1`);
 	// After this reply: the restart drops the connection it travels on.
 	system('(sleep 1; /etc/init.d/uhttpd restart) >/dev/null 2>&1 &');
 	return true;
 }
 
+// Prefer LAN interface IPv4 addresses so WAN/VPN/guest/container IPs are not leaked in cert SANs.
 function own_ipv4() {
+	const lan = ubus_call('network.interface.lan', 'status');
+	const from_lan = filter(map(lan?.['ipv4-address'] ?? [], (a) => a?.address),
+		(ip) => type(ip) == 'string' && match(ip, IPV4) && ip != '127.0.0.1');
+	if (length(from_lan))
+		return from_lan;
+	const dev = lan?.l3_device ?? lan?.device ?? 'br-lan';
+	if (match(dev, /^[A-Za-z0-9_.@-]{1,15}$/) && access(`/sys/class/net/${dev}`)) {
+		const br = filter(split(sh(`ip -4 -o addr show dev ${shellquote(dev)} | awk '{print $4}' | cut -d/ -f1`) ?? '', '\n'),
+			(ip) => match(ip, IPV4) && ip != '127.0.0.1');
+		if (length(br))
+			return br;
+	}
 	return filter(split(sh("ip -4 -o addr show | awk '{print $4}' | cut -d/ -f1") ?? '', '\n'),
-		(ip) => match(ip, /^[0-9]{1,3}(\.[0-9]{1,3}){3}$/) && ip != '127.0.0.1');
+		(ip) => match(ip, IPV4) && ip != '127.0.0.1');
 }
 
 function lan_mac() {
@@ -473,10 +501,11 @@ const methods = {
 			const fresh = cert_for(files, ips);
 			if (fresh == null)
 				return { error: 'could not make a certificate' };
-			const fp = match(sh(`sha256sum ${shellquote(files.cert)}`) ?? '', /^[0-9a-f]{64}/)?.[0];
-			if (!fp)
+			const cert_bytes = readfile(files.cert);
+			const fp = cert_bytes ? sha256(cert_bytes) : null;
+			if (!cert_bytes || !fp)
 				return { error: 'could not read the certificate' };
-			return { cert: b64enc(readfile(files.cert)), tag: sha256(`netui-cert:${key}:${nonce}:${fp}`), restarting: fresh };
+			return { cert: b64enc(cert_bytes), tag: sha256(`netui-cert:${key}:${nonce}:${fp}`), restarting: fresh };
 		}
 	},
 
