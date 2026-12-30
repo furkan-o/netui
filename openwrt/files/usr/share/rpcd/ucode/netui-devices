@@ -358,9 +358,8 @@ const PROBE_WAVE = 16;
 // The HTTPS try is bounded (see BOUNDED); the plain one costs no extra
 // processes, as many run at once.
 const PROBE_SH = BOUNDED + 'n=0; while read ip; do ' +
-	'({ uclient-fetch -q -T 2 -O - --header="Content-Type: application/json" --post-file="$1/body" "http://$ip/ubus" 2>/dev/null; echo $? >"$1/$ip.rc"; } | head -c 65536 >"$1/$ip.part"; ' +
-	'[ "$(cat "$1/$ip.rc" 2>/dev/null)" = 5 ] && bounded 7 uclient-fetch -q -T 2 -O - --no-check-certificate --header="Content-Type: application/json" --post-file="$1/body" "https://$ip/ubus" 2>/dev/null | head -c 65536 >"$1/$ip.part"; ' +
-	'rm -f "$1/$ip.rc"; ' +
+	'(uclient-fetch -q -T 2 -O "$1/$ip.part" --header="Content-Type: application/json" --post-file="$1/body" "http://$ip/ubus" >/dev/null 2>&1; ' +
+	'[ $? -eq 5 ] && bounded 7 uclient-fetch -q -T 2 -O "$1/$ip.part" --no-check-certificate --header="Content-Type: application/json" --post-file="$1/body" "https://$ip/ubus" >/dev/null 2>&1; ' +
 	'mv "$1/$ip.part" "$1/$ip.out" 2>/dev/null || : >"$1/$ip.out") & ' +
 	`n=$((n + 1)); [ $((n % ${PROBE_WAVE})) -eq 0 ] && wait; done <"$1/ips"; wait`;
 
@@ -368,7 +367,8 @@ const PROBE_SH = BOUNDED + 'n=0; while read ip; do ' +
 function probe_cmd(dir, ips) {
 	writefile(`${dir}/body`, sprintf('%J', { jsonrpc: '2.0', id: 1, method: 'call', params: [NULL_SID, 'netui.agent', 'info', {}] }));
 	writefile(`${dir}/ips`, join('\n', filter(ips, (ip) => match(ip ?? '', IPV4))) + '\n');
-	return `sh -c ${shellquote(PROBE_SH)} probe ${shellquote(dir)}`;
+	writefile(`${dir}/probe.sh`, PROBE_SH + '\n');
+	return `sh ${shellquote(`${dir}/probe.sh`)} ${shellquote(dir)}`;
 }
 
 // An agent's answer, or null.
@@ -389,7 +389,7 @@ function probe(ips) {
 	sh(probe_cmd(dir, ips));
 	const found = {};
 	for (let ip in ips) {
-		const info = agent_info(readfile(`${dir}/${ip}.out`));
+		const info = agent_info(util.read_limit(`${dir}/${ip}.out`, 65536));
 		if (info)
 			found[ip] = info;
 	}
@@ -441,7 +441,7 @@ function bg_results(kind) {
 		if (!m)
 			continue;
 		if ((stat(`${dir}/${f}`)?.mtime ?? 0) >= oldest)
-			out[m[1]] = agent_info(readfile(`${dir}/${f}`));
+			out[m[1]] = agent_info(util.read_limit(`${dir}/${f}`, 65536));
 		unlink(`${dir}/${f}`);
 	}
 	return out;

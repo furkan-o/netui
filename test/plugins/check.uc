@@ -500,26 +500,28 @@ const removal = (script) => {
 	unlink('/tmp/netui-check.sh');
 	return rc == 0 && readfile(AK) == `${MINE}${G1} me@laptop\n`;
 };
-// The lines of a script from "keys=..." to the end of the `if` after it.
-const key_lines = (text) => {
+// The lines of a script from `start` regex through `end` regex.
+const block_lines = (text, start_re, end_re) => {
 	const out = [];
 	for (let l in split(text ?? '', '\n')) {
-		if (length(out) || match(l, /^keys=/))
+		if (length(out) || match(l, start_re))
 			push(out, l);
-		if (length(out) && l == 'fi')
+		if (length(out) && match(l, end_re))
 			break;
 	}
 	return length(out) ? join('\n', out) + '\n' : 'exit 1\n';
 };
-// restore.sh carries its own copy (it must work after netui-agent is removed).
-check(removal(key_lines(readfile('/usr/libexec/netui-agent/restore'))),
+// restore.sh sources authorized-keys.sh (saved copy in $dir, else installed).
+check(removal('dir=/etc/netui-agent/before\n' + block_lines(readfile('/usr/libexec/netui-agent/restore'), /^helper=/, /^fi$/)),
 	'restore.sh takes the gateway\'s key out and nothing else', readfile(AK));
 writefile(AK, `${MINE}${G1} netui-gateway\n${G1} me@laptop\n`);
 // (Where the checkout is at hand: not on a router or in the VM.)
 const makefile = readfile(`${ARGV[0] ?? '/src'}/openwrt/Makefile`);
-if (makefile != null)
-	check(removal(join('$', split(key_lines(makefile), '$$'))),
+if (makefile != null) {
+	const prerm = split(block_lines(makefile, /^define Package\/netui-agent\/prerm$/, /^endef$/), '\n');
+	check(removal(join('$', split(join('\n', slice(prerm, 1, -2)) + '\n', '$$'))),
 		'and so does removing the package', readfile(AK));
+}
 writefile(AK, `${G2} netui-gateway\n`);
 system(`${GK} remove`);
 unlink('/etc/netui-agent/adopted.json');

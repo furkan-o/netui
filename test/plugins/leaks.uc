@@ -220,6 +220,7 @@ plan('netui.devices batch', AP_IP ? 5 : 10, () => {
 	] });
 });
 plan('netui.devices sync', 3, () => { registry(); call('netui.devices', 'sync', { mac: target }); });
+plain('netui.devices', 'sync_status');
 plan('netui.devices rename', 10, () => { registry(); call('netui.devices', 'rename', { mac: target, name: 'Test AP' }); });
 plan('netui.devices ssh_key', 10, () => { registry(); call('netui.devices', 'ssh_key', { mac: target }); call('netui.devices', 'ssh_key', { mac: NOBODY }); });
 plan('netui.devices credentials', 10, () => { registry(); call('netui.devices', 'credentials', { mac: target }); });
@@ -279,7 +280,7 @@ plan('netui.ssh', 10, () => {
 	call('netui.ssh', 'set_keys', { keys: ['# not a key'] });
 });
 
-for (let m in ['status', 'login', 'up', 'down', 'logout'])
+for (let m in ['status', 'auth_url', 'login', 'up', 'down', 'logout'])
 	plain('netui.tailscale', m);
 plan('netui.tailscale set', 10, () => call('netui.tailscale', 'set', { routes: ['192.0.2.0/24'], exit_node: false }));
 

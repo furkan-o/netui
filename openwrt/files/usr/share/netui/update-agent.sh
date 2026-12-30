@@ -67,8 +67,10 @@ unset DROPBEAR_PASSWORD SSH_ASKPASS SSH_AUTH_SOCK
 export HOME="$dir/home"
 mkdir -p "$HOME/.ssh"
 [ -n "$id" ] && [ -s "$id" ] || id=
+nl='
+'
 case "$pub" in
-	*"$(printf '\n')"*) pub= ;;
+	*"$nl"*) pub= ;;
 esac
 [ "$(printf '%s\n' "$pub" | wc -l)" -eq 1 ] && printf '%s\n' "$pub" | grep -q -x -E 'ssh-ed25519 [A-Za-z0-9+/]{68}' || pub=
 # Host keys from before: nothing else is accepted (dbclient refuses another
@@ -112,7 +114,7 @@ probe() {
 	fi
 	cat err >>log
 	why=connect
-	grep -qi 'auth\|password\|permission denied\|login failed' err && why=auth
+	grep -qi 'auth\|password\|permission denied\|login failed\|remote closed' err && why=auth
 	grep -qi 'host key\|known_hosts\|(y/n)' err && why=hostkey
 	return 1
 }

@@ -23,6 +23,15 @@ function parse_json(s) {
 	}
 }
 
+function read_limit(path, max_bytes) {
+	const f = open(path, 'r');
+	if (!f)
+		return null;
+	const out = f.read(max_bytes ?? 65536);
+	f.close();
+	return out;
+}
+
 function read_json(path, fallback) {
 	try {
 		const raw = readfile(path);
@@ -117,6 +126,7 @@ return {
 	MAX_PIPE_BYTES,
 	shellquote,
 	parse_json,
+	read_limit,
 	read_json,
 	write_atomic,
 	sh,
