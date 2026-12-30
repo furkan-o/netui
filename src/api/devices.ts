@@ -2,7 +2,7 @@
 // calls to them. Its methods report failures as { error } data, which these
 // wrappers turn into thrown errors like any other ubus failure.
 
-import { call, getSession, read, TransportError, UbusError } from './ubus';
+import { call, getSession, read, TransportError, UbusError, UbusStatus } from './ubus';
 import { APPLY_TIMEOUT_S, getConfig, type UciOp } from './uci';
 import type {
   AdoptResult,
@@ -92,7 +92,11 @@ export async function deviceBackup(mac: string): Promise<DeviceBackup | null> {
     const b = await relay<DeviceBackup>(mac, 'netui.agent', 'backup');
     return b.error ? null : b;
   } catch (e) {
-    if (e instanceof UbusError) return null;
+    if (
+      e instanceof UbusError &&
+      (e.status === UbusStatus.PERMISSION_DENIED || e.status === UbusStatus.NOT_FOUND || e.status === UbusStatus.METHOD_NOT_FOUND)
+    )
+      return null;
     if (e instanceof DeviceError && (e.message === 'Access denied' || e.message === 'not allowed')) return null;
     throw e;
   }
