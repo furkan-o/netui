@@ -230,10 +230,11 @@ function Reconnect({ c }: { c: Client }) {
       {confirming && (
         <Modal
           title={`Reconnect ${displayName(c)}?`}
+          locked={state.busy}
           onClose={() => setConfirming(false)}
           footer={
             <>
-              <Button onClick={() => setConfirming(false)}>Cancel</Button>
+              <Button disabled={state.busy} onClick={() => setConfirming(false)}>Cancel</Button>
               <Button variant="primary" disabled={state.busy} onClick={run}>
                 Reconnect
               </Button>

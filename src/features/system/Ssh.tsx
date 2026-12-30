@@ -200,10 +200,11 @@ function AddKey({ existing, save, onClose }: { existing: string[]; save: (l: str
   return (
     <Modal
       title="Add SSH Key"
+      locked={busy}
       onClose={onClose}
       footer={
         <>
-          <Button onClick={onClose}>Cancel</Button>
+          <Button disabled={busy} onClick={onClose}>Cancel</Button>
           <Button variant="primary" disabled={busy || !!parsed.error} onClick={() => void add()}>
             Add
           </Button>

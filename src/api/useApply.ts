@@ -213,21 +213,27 @@ export function useApplyController(deps: () => ApplyDeps = browserDeps, target: 
     const plan = planRef.current;
     if (!plan || busyRef.current) return;
     busyRef.current = true;
-    planRef.current = null;
     setState({ step: 'running', phase: { phase: 'applying' }, plan });
     try {
       await target.begin?.(plan.packages);
       const result = await runApply(plan, deps(), (phase) => setState({ step: 'running', phase, plan }));
-      if (result.outcome === 'redirected' || result.outcome === 'expired') return;
+      if (result.outcome === 'redirected' || result.outcome === 'expired') {
+        planRef.current = null;
+        return;
+      }
       if (result.outcome === 'confirmed') await target.record?.(plan);
       const failed = result.outcome === 'confirmed' ? await target.after(plan.packages.filter((p) => !plan.quiet?.includes(p))) : [];
       setState({ step: 'done', result, plan, ...(failed.length ? { failedServices: failed } : {}) });
       if (result.outcome === 'confirmed') plan.onConfirmed?.();
-      if (result.outcome !== 'busy') await refresh();
+      if (result.outcome !== 'busy') {
+        planRef.current = null;
+        await refresh();
+      }
       // Services reload asynchronously after apply (hostname, radios, interfaces
       // coming up): read again once they have settled.
       if (result.outcome === 'confirmed') setTimeout(() => void refresh(), SETTLE_MS);
     } catch (err) {
+      planRef.current = null;
       setState({ step: 'error', message: message(err), packages: [...plan.packages] });
       await refresh();
     } finally {

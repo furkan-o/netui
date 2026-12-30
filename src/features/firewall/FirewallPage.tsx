@@ -197,7 +197,7 @@ function PortForwardForm({
                 class="input font-mono"
                 inputMode="numeric"
                 placeholder={draft.externalPort || 'Same as external'}
-                value={draft.internalPort === draft.externalPort ? '' : draft.internalPort}
+                value={draft.internalPort}
                 onInput={(e) => update({ internalPort: e.currentTarget.value.trim() })}
               />
             )}

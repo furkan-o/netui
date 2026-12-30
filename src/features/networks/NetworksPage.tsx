@@ -36,13 +36,15 @@ import {
   type Subnet,
 } from "../../model/network";
 import {
+  formatIPv4,
   hostAt,
   hostOffset,
   isIPv4,
   inSubnet,
   networkAddress,
+  parseIPv4,
 } from "../../lib/ip";
-import { isMac, normalizeMac } from "../../lib/mac";
+import { normalizeMac } from "../../lib/mac";
 import { formatDuration } from "../../lib/format";
 import { useDraft } from "../../lib/useDraft";
 import { Drawer } from "../../components/overlay";
@@ -555,18 +557,35 @@ function NetworkForm({
 
   const hostError = (() => {
     if (!newHost.mac && !newHost.ip && !newHost.name) return null;
-    if (!isMac(newHost.mac))
-      return "Enter a MAC address like aa:bb:cc:dd:ee:ff.";
-    if (!net || !isIPv4(newHost.ip) || !inSubnet(newHost.ip, net, draft.prefix))
-      return `IP must be inside ${net}/${draft.prefix}.`;
-    if (newHost.ip === draft.address)
-      return "That is the router's own address.";
     const used = [
       ...reservations.filter((r) => !draft.removed.includes(r.section)),
       ...draft.added,
     ];
-    if (used.some((r) => r.ip === newHost.ip))
-      return `${newHost.ip} is already reserved.`;
+    if (newHost.mac) {
+      const mac = normalizeMac(newHost.mac);
+      if (!mac) return "Enter a MAC address like aa:bb:cc:dd:ee:ff.";
+      if (
+        used.some((r) => {
+          const macs = "macs" in r ? r.macs : [r.mac];
+          return macs.some((m) => normalizeMac(m) === mac);
+        })
+      )
+        return `${mac} already has a fixed address.`;
+    }
+    if (newHost.ip) {
+      if (!net || !isIPv4(newHost.ip) || !inSubnet(newHost.ip, net, draft.prefix))
+        return `IP must be inside ${net}/${draft.prefix}.`;
+      if (newHost.ip === draft.address)
+        return "That is the router's own address.";
+      if (draft.prefix < 31) {
+        if (newHost.ip === net) return "That is the network address.";
+        const mask = draft.prefix === 0 ? 0 : (0xffffffff << (32 - draft.prefix)) >>> 0;
+        const broadcast = formatIPv4((parseIPv4(net)! | (~mask >>> 0)) >>> 0);
+        if (newHost.ip === broadcast) return "That is the broadcast address.";
+      }
+      if (used.some((r) => r.ip === newHost.ip))
+        return `${newHost.ip} is already reserved.`;
+    }
     if (
       newHost.name &&
       !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(newHost.name)
@@ -884,7 +903,7 @@ function NetworkForm({
               <IconPlus size={14} /> Add
             </Button>
           </div>
-          {hostError && newHost.mac && newHost.ip && (
+          {hostError && (
             <p class="mt-1 text-xs text-bad">{hostError}</p>
           )}
           <p class="mt-2 pb-2 text-xs text-muted">

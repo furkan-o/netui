@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'preact/hooks';
+import { useEffect, useMemo, useState } from 'preact/hooks';
 import { Link } from 'wouter-preact';
 import { usePackages } from '../../api/packages';
 import { useManagedDevices, useUci } from '../../api/queries';
@@ -254,6 +254,20 @@ export function HomePlanPage() {
 
   const [step, setStep] = useState<Step>('groups');
   const [done, setDone] = useState<Done | null>(loadDone);
+  useEffect(() => {
+    const clear = () => {
+      try {
+        sessionStorage.removeItem(DONE_KEY);
+      } catch {
+        // Ignore storage errors on unload/unmount.
+      }
+    };
+    window.addEventListener('beforeunload', clear);
+    return () => {
+      window.removeEventListener('beforeunload', clear);
+      clear();
+    };
+  }, []);
   const purposes = useMemo(loadPurposes, []);
   const net = network.data;
   const existing = useMemo(() => {

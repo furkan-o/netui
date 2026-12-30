@@ -117,6 +117,12 @@ describe('VPN', () => {
     expect(within(modal).queryByRole('note')).toBeNull();
 
     fireEvent.click(within(modal).getByRole('button', { name: 'Done' }));
+    const confirm = await screen.findByRole('dialog', { name: 'Close without saving?' });
+    fireEvent.click(within(confirm).getByRole('button', { name: 'Go Back' }));
+    expect(screen.getByRole('dialog', { name: 'Client configuration: Phone' })).toBeDefined();
+
+    fireEvent.click(within(modal).getByRole('button', { name: 'Done' }));
+    fireEvent.click(within(await screen.findByRole('dialog', { name: 'Close without saving?' })).getByRole('button', { name: 'Close Anyway' }));
     expect(screen.queryByRole('dialog', { name: /Client configuration/ })).toBeNull();
     expect(await screen.findByText('Phone')).toBeDefined();
   });

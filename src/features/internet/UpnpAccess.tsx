@@ -1,6 +1,7 @@
-import { useMemo, useState } from 'preact/hooks';
+import { useMemo } from 'preact/hooks';
 import type { UciConfig } from '../../api/types';
 import { useApply } from '../../api/useApply';
+import { useDraft } from '../../lib/useDraft';
 import { clientSettings, clientSettingsOps, displayName, type Client } from '../../model/clients';
 import { useClients } from '../../model/hooks';
 import { networkLabel } from '../../model/network';
@@ -23,13 +24,13 @@ export function UpnpAccess({ cfg, networks }: { cfg: UciConfig; networks: string
     () => perm.devices.map((d) => clients.find((c) => addressOf(c) === d.ip)?.mac ?? `ip:${d.ip}`),
     [perm, clients],
   );
-  const [mode, setMode] = useState<UpnpMode>(perm.mode);
-  const [chosen, setChosen] = useState<string[] | null>(null);
-  const macs = chosen ?? ruled;
+  const source = useMemo(() => ({ mode: perm.mode, macs: ruled }), [perm.mode, ruled]);
+  const { draft, dirty: changed, update, reset } = useDraft(source);
+  const mode: UpnpMode = draft?.mode ?? perm.mode;
+  const macs = draft?.macs ?? ruled;
   const candidates = clients
     .filter((c) => c.network && networks.includes(c.network) && addressOf(c) && !macs.includes(c.mac))
     .sort((a, b) => displayName(a).localeCompare(displayName(b)));
-  const changed = mode !== perm.mode || (mode === 'chosen' && (macs.length !== ruled.length || macs.some((m, i) => m !== ruled[i])));
 
   const save = () => {
     if (mode === 'custom') return;
@@ -40,7 +41,7 @@ export function UpnpAccess({ cfg, networks }: { cfg: UciConfig; networks: string
     const fixed = devices.flatMap((d) =>
       d.c && !d.c.reservation?.ip && dhcp.data ? clientSettingsOps({ ...clientSettings(d.c), fixedIp: true, ip: d.ip }, d.c, dhcp.data) : [],
     );
-    void apply.start([...upnpPermissionOps(cfg, mode, devices), ...fixed], { returnTo: '/settings/internet', onConfirmed: () => setChosen(null) });
+    void apply.start([...upnpPermissionOps(cfg, mode, devices), ...fixed], { returnTo: '/settings/internet', onConfirmed: reset });
   };
 
   return (
@@ -60,7 +61,7 @@ export function UpnpAccess({ cfg, networks }: { cfg: UciConfig; networks: string
         <Segmented
           label="Who may open ports"
           value={mode === 'custom' ? 'everyone' : mode}
-          onChange={(v) => setMode(v)}
+          onChange={(v) => update({ mode: v })}
           options={[
             { value: 'everyone', label: 'Every device' },
             { value: 'chosen', label: 'Chosen devices' },
@@ -86,7 +87,7 @@ export function UpnpAccess({ cfg, networks }: { cfg: UciConfig; networks: string
                     {c ? displayName(c) : m.slice(3)}
                     {c && <span class="ml-2 font-mono text-xs text-muted">{addressOf(c)}</span>}
                   </span>
-                  <Button variant="ghost" aria-label={`Remove ${c ? displayName(c) : m}`} onClick={() => setChosen(macs.filter((x) => x !== m))}>
+                  <Button variant="ghost" aria-label={`Remove ${c ? displayName(c) : m}`} onClick={() => update({ macs: macs.filter((x) => x !== m) })}>
                     <IconTrash size={14} />
                   </Button>
                 </li>
@@ -98,7 +99,7 @@ export function UpnpAccess({ cfg, networks }: { cfg: UciConfig; networks: string
               class="input"
               aria-label="Add a device that may open ports"
               value=""
-              onChange={(e) => e.currentTarget.value && setChosen([...macs, e.currentTarget.value])}
+              onChange={(e) => e.currentTarget.value && update({ macs: [...macs, e.currentTarget.value] })}
             >
               <option value="">Add a device…</option>
               {candidates.map((c) => (

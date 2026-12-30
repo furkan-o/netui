@@ -1,10 +1,10 @@
-import { useMemo } from 'preact/hooks';
+import { useMemo, useState } from 'preact/hooks';
 import type { UciConfig } from '../../api/types';
 import { useUci } from '../../api/queries';
 import { useApply } from '../../api/useApply';
 import { filterOps, forceDnsOnly, normalizeFilters, RESOLVERS, type FilterLevel, type NetworkFilter } from '../../model/contentFilter';
 import { networkLabel, type Subnet } from '../../model/network';
-import { Button, Card, Dot, Empty } from '../../components/ui';
+import { Banner, Button, Card, Dot, Empty } from '../../components/ui';
 import { PLAN } from './shared';
 import { AdBlockingCard } from './AdBlocking';
 
@@ -29,6 +29,8 @@ export function ContentFilterTab({
   network?: UciConfig;
 }) {
   const apply = useApply();
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   // Ad blocking and DNS over HTTPS can send a network's DNS to the router, past the filter.
   const adblock = useUci('adblock-fast').data;
   const doh = useUci('https-dns-proxy').data;
@@ -37,9 +39,18 @@ export function ContentFilterTab({
   // With "force all devices to use the router's DNS" on (Routing & DNS), the
   // zone's redirects are switched with the filter; that model loads with the page.
   const change = async (f: NetworkFilter, level: FilterLevel) => {
-    const { filterForceDnsOps } = await import('../../model/forceDns');
-    const ops = [...filterOps(f, level, { dhcp, fw, subnets, network, forcers }), ...filterForceDnsOps(fw, f.network, level !== 'none')];
-    void apply.start(ops, { ...PLAN, quiet: forceDnsOnly(ops) });
+    if (loading) return;
+    setLoading(true);
+    setError(null);
+    try {
+      const { filterForceDnsOps } = await import('../../model/forceDns');
+      const ops = [...filterOps(f, level, { dhcp, fw, subnets, network, forcers }), ...filterForceDnsOps(fw, f.network, level !== 'none')];
+      await apply.start(ops, { ...PLAN, quiet: forceDnsOnly(ops) });
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setLoading(false);
+    }
   };
 
   return (
@@ -57,6 +68,13 @@ export function ContentFilterTab({
             Local names like <span class="font-mono">nas.lan</span> stop resolving on a filtered network.
           </p>
         </div>
+        {error && (
+          <div class="px-4 pt-2">
+            <Banner tone="bad" role="alert">
+              {error}
+            </Banner>
+          </div>
+        )}
         {filters.length === 0 ? (
           <Empty>No local networks.</Empty>
         ) : (
@@ -80,7 +98,7 @@ export function ContentFilterTab({
                           class="input max-w-64"
                           aria-label={`Content filter for ${label}`}
                           value={f.level}
-                          disabled={apply.busy}
+                          disabled={apply.busy || loading}
                           onChange={(e) => {
                             const level = e.currentTarget.value as FilterLevel;
                             void change(f, level);
@@ -104,7 +122,7 @@ export function ContentFilterTab({
                                 {f.bypass.join(' and ').replace(/^./, (c) => c.toUpperCase())} {f.bypass.length > 1 ? 'send' : 'sends'} its DNS to the router, which answers without the filter.
                               </span>
                             )}
-                            <Button disabled={apply.busy} onClick={() => void change(f, f.level)}>
+                            <Button disabled={apply.busy || loading} onClick={() => void change(f, f.level)}>
                               Repair
                             </Button>
                           </span>

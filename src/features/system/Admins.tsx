@@ -32,12 +32,12 @@ export function AdminsCard() {
   // Read-only users, and routers without the plugin, do not get this card.
   if (!users.data) return null;
 
-  const run = async (fn: () => Promise<void>) => {
+  const run = async (fn: () => Promise<void>, closeTarget?: Editing) => {
     setBusy(true);
     setError(null);
     try {
       await fn();
-      setEditing(null);
+      if (closeTarget) setEditing((cur) => (cur === closeTarget ? null : cur));
       await qc.invalidateQueries({ queryKey: usersKey });
     } catch (e) {
       setError(message(e));
@@ -59,7 +59,7 @@ export function AdminsCard() {
     <Card
       title="Users"
       actions={
-        <Button onClick={() => open({ kind: 'add' })}>
+        <Button disabled={busy} onClick={() => open({ kind: 'add' })}>
           Add User
         </Button>
       }
@@ -83,8 +83,8 @@ export function AdminsCard() {
                 <option value="admin">{ROLE_LABEL.admin}</option>
                 <option value="viewer">{ROLE_LABEL.viewer}</option>
               </select>
-              <Button onClick={() => open({ kind: 'password', username: u.username })}>Password</Button>
-              <Button variant="danger" disabled={self} onClick={() => open({ kind: 'remove', username: u.username })}>
+              <Button disabled={busy} onClick={() => open({ kind: 'password', username: u.username })}>Password</Button>
+              <Button variant="danger" disabled={self || busy} onClick={() => open({ kind: 'remove', username: u.username })}>
                 Remove
               </Button>
             </li>
@@ -100,6 +100,7 @@ export function AdminsCard() {
       {editing && (
         <Modal
           title={editing.kind === 'add' ? 'Add User' : editing.kind === 'password' ? `New password for ${editing.username}` : `Remove ${editing.username}?`}
+          locked={busy}
           onClose={() => setEditing(null)}
           footer={
             <>
@@ -110,18 +111,18 @@ export function AdminsCard() {
                 <Button
                   variant="primary"
                   disabled={busy || !USERNAME.test(form.username) || !pwOk}
-                  onClick={() => void run(() => addUser(form.username, form.password, form.role))}
+                  onClick={() => void run(() => addUser(form.username, form.password, form.role), editing)}
                 >
                   Add
                 </Button>
               )}
               {editing.kind === 'password' && (
-                <Button variant="primary" disabled={busy || !pwOk} onClick={() => void run(() => setPassword(editing.username, form.password))}>
+                <Button variant="primary" disabled={busy || !pwOk} onClick={() => void run(() => setPassword(editing.username, form.password), editing)}>
                   Change Password
                 </Button>
               )}
               {editing.kind === 'remove' && (
-                <Button variant="danger" disabled={busy} onClick={() => void run(() => removeUser(editing.username))}>
+                <Button variant="danger" disabled={busy} onClick={() => void run(() => removeUser(editing.username), editing)}>
                   Remove
                 </Button>
               )}

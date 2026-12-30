@@ -163,8 +163,7 @@ export function CreateServerDrawer({
       // Not a config write: the router generates the key, the apply flow writes it.
       const { keys } = await call<WgKeyPair>('luci.wireguard', 'generateKeyPair');
       if (!keys?.priv) throw new Error('The router returned no key. Is wireguard-tools installed?');
-      onClose();
-      await apply.start(createServerOps(d, keys.priv, { network, firewall }), PLAN);
+      await apply.start(createServerOps(d, keys.priv, { network, firewall }), { ...PLAN, onConfirmed: onClose });
     } catch (err) {
       setFailure(`Could not generate the server key: ${errorText(err)}`);
     } finally {
@@ -281,8 +280,7 @@ export function EditServerDrawer({
           onClose={() => setConfirmDelete(false)}
           onConfirm={() => {
             setConfirmDelete(false);
-            onClose();
-            void apply.start(deleteServerOps(server, { network, firewall }), PLAN);
+            void apply.start(deleteServerOps(server, { network, firewall }), { ...PLAN, onConfirmed: onClose });
           }}
         >
           <p class="text-muted">

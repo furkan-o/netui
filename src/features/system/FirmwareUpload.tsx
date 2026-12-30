@@ -77,10 +77,11 @@ export function FirmwareUpload({ onClose }: { onClose: () => void }) {
   return (
     <Modal
       title="Install a Firmware File"
+      locked={busy}
       onClose={onClose}
       footer={
         <>
-          <Button onClick={onClose}>Cancel</Button>
+          <Button disabled={busy} onClick={onClose}>Cancel</Button>
           <Button variant="danger" disabled={!ok || busy} onClick={() => void install()}>
             Install and Restart
           </Button>

@@ -1,9 +1,10 @@
 // Off / Software / Hardware flow offloading (model/offload.ts).
 
-import { useMemo, useState } from 'preact/hooks';
+import { useMemo } from 'preact/hooks';
 import type { UciConfig } from '../../api/types';
 import { getSession } from '../../api/ubus';
 import { useApply } from '../../api/useApply';
+import { useDraft } from '../../lib/useDraft';
 import { offloadOps, readOffload, type Offload } from '../../model/offload';
 import { hardwareBypasses } from '../../model/offloadBypasses';
 import { Banner, Card, Segmented } from '../../components/ui';
@@ -24,7 +25,7 @@ const HINT: Record<Offload, string> = {
 export function OffloadCard({ fw, sqm }: { fw: UciConfig; sqm?: UciConfig }) {
   const apply = useApply();
   const current = readOffload(fw);
-  const [mode, setMode] = useState<Offload>(current);
+  const { draft: mode = current, dirty, reset, set: setMode } = useDraft<Offload>(current);
   const skipped = useMemo(() => hardwareBypasses(fw, sqm), [fw, sqm]);
   const admin = !getSession()?.readOnly;
 
@@ -52,9 +53,9 @@ export function OffloadCard({ fw, sqm }: { fw: UciConfig; sqm?: UciConfig }) {
           </Banner>
         )}
         <SaveRow
-          dirty={mode !== current}
+          dirty={dirty}
           valid
-          onReset={() => setMode(current)}
+          onReset={reset}
           onApply={() => void apply.start(offloadOps(fw, mode), PLAN)}
         />
       </div>

@@ -1,6 +1,7 @@
-import { useMemo, useState } from 'preact/hooks';
+import { useMemo } from 'preact/hooks';
 import type { UciConfig } from '../../api/types';
 import { useApply } from '../../api/useApply';
+import { useDraft } from '../../lib/useDraft';
 import { dmzOps, normalizeDmz } from '../../model/firewall';
 import { Banner, Button, Card, Field, FieldAction, Pill } from '../../components/ui';
 import { PLAN, type Host } from './shared';
@@ -20,7 +21,7 @@ export function DmzCard({
 }) {
   const apply = useApply();
   const dmz = useMemo(() => normalizeDmz(fw), [fw]);
-  const [ip, setIp] = useState(dmz?.destIp ?? '');
+  const { draft: ip = '', set: setIp } = useDraft(dmz?.destIp ?? '');
   const host = hosts.find((h) => h.ip === ip);
   const choices =
     dmz && !hosts.some((h) => h.ip === dmz.destIp)

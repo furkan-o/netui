@@ -56,10 +56,11 @@ export function RootPasswordCard() {
       {open && (
         <Modal
           title="Router Password"
+          locked={busy}
           onClose={() => setOpen(false)}
           footer={
             <>
-              <Button onClick={() => setOpen(false)}>Cancel</Button>
+              <Button disabled={busy} onClick={() => setOpen(false)}>Cancel</Button>
               <Button variant="primary" disabled={busy || !!invalid} onClick={() => void save()}>
                 Save
               </Button>

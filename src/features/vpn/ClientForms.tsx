@@ -166,6 +166,10 @@ export function ClientConfigModal({
 }) {
   const [tunnel, setTunnel] = useState<Tunnel>('full');
   const [copied, setCopied] = useState(false);
+  const [downloaded, setDownloaded] = useState(false);
+  const [confirmClose, setConfirmClose] = useState(false);
+  const saved = copied || downloaded;
+  const requestClose = () => (saved ? onClose() : setConfirmClose(true));
   const text = clientConfigText({
     privateKey: client.privateKey,
     address: client.address,
@@ -182,7 +186,7 @@ export function ClientConfigModal({
     <Modal
       title={`Client configuration: ${client.name}`}
       wide
-      onClose={onClose}
+      onClose={requestClose}
       footer={
         <>
           <Button
@@ -192,10 +196,15 @@ export function ClientConfigModal({
           >
             <IconCopy size={14} /> {copied ? 'Copied' : 'Copy'}
           </Button>
-          <Button onClick={() => download(confFileName(client.name), text)}>
+          <Button
+            onClick={() => {
+              download(confFileName(client.name), text);
+              setDownloaded(true);
+            }}
+          >
             <IconDownload size={14} /> Download .conf
           </Button>
-          <Button variant="primary" onClick={onClose}>
+          <Button variant="primary" onClick={requestClose}>
             Done
           </Button>
         </>
@@ -233,6 +242,24 @@ export function ClientConfigModal({
           </pre>
         </div>
       </div>
+      {confirmClose && (
+        <Modal
+          title="Close without saving?"
+          onClose={() => setConfirmClose(false)}
+          footer={
+            <>
+              <Button onClick={() => setConfirmClose(false)}>Go Back</Button>
+              <Button variant="danger" onClick={onClose}>
+                Close Anyway
+              </Button>
+            </>
+          }
+        >
+          <p class="text-muted">
+            You have not copied or downloaded this configuration yet. The private key is not stored on the router and cannot be shown again.
+          </p>
+        </Modal>
+      )}
     </Modal>
   );
 }

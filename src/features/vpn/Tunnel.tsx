@@ -138,9 +138,9 @@ export function TunnelCard({ subnets }: { subnets: Subnet[] }) {
   const example = `http://${lan ? lan.address.replace(/\.\d+$/, '.20') : '192.168.1.20'}:8080`;
 
   const change = (enabled: boolean, token?: string) => {
-    setChanging(false);
     void apply.start(tunnelOps(status, enabled, token), {
       onConfirmed: () => {
+        setChanging(false);
         setNow(Date.now());
         setStartedAt(enabled ? Date.now() : 0);
       },
