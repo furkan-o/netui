@@ -934,12 +934,12 @@ function open_channel(dev, ip) {
 		else
 			return nothing_sent(dev, ip);
 		// A new certificate takes effect when uhttpd has restarted (a few seconds).
-		const tries = p.restarting ? 12 : 1;
+		const tries = p.restarting ? 6 : 1;
 		let r;
 		for (let i = 0; i < tries; i++) {
 			if (i)
 				sleep(1000);
-			r = ubus_at(ip, NULL_SID, 'session', 'login', { username: AP_LOGIN, password: dev.password }, null, tls);
+			r = ubus_at(ip, NULL_SID, 'session', 'login', { username: AP_LOGIN, password: dev.password }, 3, tls);
 			if (!r.tls_failed && r.error != 'unreachable')
 				return finish_login(dev, ip, tls, r);
 		}
@@ -1295,17 +1295,27 @@ function sync_wifi(dev) {
 	// out on such an AP, which also removes it there. An agent without
 	// netui.packages (before 0.3) cannot say, and gets it as before.
 	const pk = relay(dev, 'netui.packages', 'status');
+	// If packages status failed transiently (not missing method/ACL on older agents), abort instead of pushing unsafe options.
+	if (pk.error && pk.code != -32000 && pk.code != -32002 && pk.status != 3 && pk.status != 6)
+		return { error: pk.error };
 	const basic_wifi = pk.status == 0 && pk.data?.addons?.mesh?.installed === false;
 
 	// Networks the AP carries (netui_<network>, from the UI's network sync).
 	const apnet = relay(dev, 'uci', 'get', { config: 'network' });
-	const has_net = (n) => n == 'lan' || (apnet.status == 0 && apnet.data.values[n]?.['.type'] == 'interface');
+	const has_net = (n) => n == 'lan' || (apnet.status == 0 && apnet.data?.values?.[n]?.['.type'] == 'interface');
 	const skipped = [];
 	let copied = 0;
 
 	let changes = 0;
+	let writeErr = null;
 	const keep = {};
-	const set = (section, values) => { relay(dev, 'uci', 'set', { config: 'wireless', section, values }); changes++; };
+	const write = (op, args) => {
+		const res = relay(dev, 'uci', op, args);
+		if (res.error || (res.status != 0 && res.status != null))
+			writeErr ??= res.error ?? `uci ${op} failed (${res.status})`;
+		changes++;
+	};
+	const set = (section, values) => write('set', { config: 'wireless', section, values });
 	// Settings per radio this sync uses, applied once after all networks.
 	const radio_values = {};
 
@@ -1330,17 +1340,14 @@ function sync_wifi(dev) {
 			if (substr(k, 0, 1) != '.' && index(SKIP_OPTIONS, k) < 0 && !(basic_wifi && k == 'bss_transition'))
 				values[k] = v;
 		if (!ap[name]) {
-			relay(dev, 'uci', 'add', { config: 'wireless', type: 'wifi-iface', name, values });
-			changes++;
+			write('add', { config: 'wireless', type: 'wifi-iface', name, values });
 		}
 		else {
 			set(name, values);
 			// Options switched off on the gateway are removed there, so remove them here too.
 			const gone = filter(keys(ap[name]), (k) => substr(k, 0, 1) != '.' && !exists(values, k));
-			if (length(gone)) {
-				relay(dev, 'uci', 'delete', { config: 'wireless', section: name, options: gone });
-				changes++;
-			}
+			if (length(gone))
+				write('delete', { config: 'wireless', section: name, options: gone });
 		}
 		const rv = (radio_values[radio] ??= { disabled: '0' });
 		if (w.country)
@@ -1371,10 +1378,8 @@ function sync_wifi(dev) {
 				set(name, { disabled: '1' });
 	}
 	for (let name, s in ap)
-		if (s['.type'] == 'wifi-iface' && match(name, /^netui_/) && !keep[name]) {
-			relay(dev, 'uci', 'delete', { config: 'wireless', section: name });
-			changes++;
-		}
+		if (s['.type'] == 'wifi-iface' && match(name, /^netui_/) && !keep[name])
+			write('delete', { config: 'wireless', section: name });
 
 	// The device's name doubles as its hostname (DHCP leases, logs).
 	const host = hostname_for(dev.name);
@@ -1382,13 +1387,18 @@ function sync_wifi(dev) {
 	if (sys.status == 0)
 		for (let name, s in sys.data.values)
 			if (s['.type'] == 'system' && s.hostname != host) {
-				relay(dev, 'uci', 'set', { config: 'system', section: name, values: { hostname: host } });
-				changes++;
+				write('set', { config: 'system', section: name, values: { hostname: host } });
 				break;
 			}
 
 	changes += sync_stp(dev);
 	changes += sync_steering(dev);
+
+	if (writeErr) {
+		for (let cfg in ['wireless', 'system', 'network', 'usteer'])
+			relay(dev, 'uci', 'revert', { config: cfg });
+		return { error: writeErr };
+	}
 
 	// Commit without rollback: the changes copied here are already confirmed
 	// on the gateway, and a mesh toggle takes the gateway's own bridge through

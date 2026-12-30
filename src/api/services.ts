@@ -80,7 +80,7 @@ export async function runServiceHooks(packages: readonly string[]): Promise<stri
     for (let i = 0; i < attempts && !ok; i++) {
       if (i > 0) await new Promise((r) => setTimeout(r, SYNC_RETRY_MS));
       try {
-        ok = !Object.values(await syncDevices()).some((o) => o.error || o.networkError);
+        ok = !Object.values(await syncDevices(undefined, false)).some((o) => o.error || o.networkError);
       } catch {
         ok = false;
       }

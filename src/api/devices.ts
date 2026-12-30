@@ -2,7 +2,7 @@
 // calls to them. Its methods report failures as { error } data, which these
 // wrappers turn into thrown errors like any other ubus failure.
 
-import { call, getSession, read, TransportError, UbusError, UbusStatus } from './ubus';
+import { call, getSession, read, SessionExpiredError, TransportError, UbusError, UbusStatus } from './ubus';
 import { APPLY_TIMEOUT_S, getConfig, type UciOp } from './uci';
 import type {
   AdoptResult,
@@ -112,7 +112,7 @@ export async function renameDevice(mac: string, name: string) {
  * the gateway plugin copies WiFi, mesh and steering. Monitored devices are
  * never changed (the gateway refuses them too).
  */
-export async function syncDevices(mac?: string): Promise<Record<string, SyncOutcome>> {
+export async function syncDevices(mac?: string, settle = true): Promise<Record<string, SyncOutcome>> {
   const gw = gatewayVlans(normalizeSwitch(await getConfig('network'), undefined, undefined, undefined));
   const macs = mac ? [mac] : (await listDevices()).filter((d) => d.online && !d.monitor).map((d) => d.mac);
   const failed: Record<string, string> = {};
@@ -124,14 +124,16 @@ export async function syncDevices(mac?: string): Promise<Record<string, SyncOutc
       failed[m] = e instanceof Error ? e.message : String(e);
     }
   }
-  const sync = async (m?: string) => (await call<SyncResult>('netui.devices', 'sync', m ? { mac: m } : {})).devices;
+  const sync = async (m?: string) => check(await call<SyncResult & DevicePluginError>('netui.devices', 'sync', m ? { mac: m } : {})).devices;
   const out = await sync(mac);
   // An access point whose bridge just restarted can still be settling (its
   // web server, its radios): give it a few more tries on its own.
-  for (const m of changed) {
-    for (let i = 0; i < SETTLE_RETRIES && out[m]?.error; i++) {
-      await pause(SETTLE_PAUSE_MS);
-      out[m] = (await sync(m))[m] ?? out[m]!;
+  if (settle) {
+    for (const m of changed) {
+      for (let i = 0; i < SETTLE_RETRIES && out[m]?.error; i++) {
+        await pause(SETTLE_PAUSE_MS);
+        out[m] = (await sync(m))[m] ?? out[m]!;
+      }
     }
   }
   for (const [m, networkError] of Object.entries(failed)) out[m] = { ...out[m], networkError };
@@ -302,8 +304,14 @@ export async function applyOnDevice(mac: string, ops: UciOp[], timeout = APPLY_T
       await relay(mac, 'uci', 'confirm', {}, true);
       return;
     } catch (e) {
+      if (e instanceof SessionExpiredError) throw e;
+      if (e instanceof UbusError && e.status === UbusStatus.PERMISSION_DENIED) {
+        throw new DeviceError('Another session is applying a change on the access point.');
+      }
       // 5: nothing pending any more, i.e. the device already rolled back.
-      if (e instanceof UbusError && e.status === 5) throw new DeviceError('The access point could not keep the change and reverted it.');
+      if (e instanceof UbusError && e.status === UbusStatus.NO_DATA) {
+        throw new DeviceError('The access point could not keep the change and reverted it.');
+      }
     }
   }
   throw new DeviceError(`Could not confirm the change; the access point reverts it within ${timeout} seconds.`);
@@ -327,11 +335,13 @@ export async function stageOnDevice(mac: string, ops: UciOp[]): Promise<void> {
  * the apply flow what a dropped connection is on the gateway: maybe the
  * change took its network down for a moment, so keep trying until the deadline.
  */
+const PERMANENT_DEVICE_ERROR = /unknown device|not allowed|access denied|monitored only/i;
+
 async function relayed<T>(mac: string, object: string, method: string, args: object = {}): Promise<T> {
   try {
     return await relay<T>(mac, object, method, args, true);
   } catch (e) {
-    if (e instanceof DeviceError) throw new TransportError(e.message, { cause: e });
+    if (e instanceof DeviceError && !PERMANENT_DEVICE_ERROR.test(e.message)) throw new TransportError(e.message, { cause: e });
     throw e;
   }
 }
