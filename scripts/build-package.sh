@@ -22,8 +22,8 @@ fi
 out="$root/out/$sdk"
 rm -rf "$out"
 mkdir -p "$out"
-# The SDK runs as its own user (uid 1000); keep world-write off where possible.
-chmod 0770 "$out"
+# The SDK runs as its own user (uid 1000); let it write here whatever our uid is.
+chmod a+rwx "$out"
 
 sdk_image="ghcr.io/openwrt/sdk:$sdk"
 if [[ -n "${SDK_IMAGE_DIGEST:-}" ]]; then
@@ -37,7 +37,6 @@ fi
 # The images default to mirror-03, which is slow from GitHub's runners (~10 min
 # vs seconds). setup.sh still checks the GPG-signed sha256sums whatever the host.
 docker run --rm \
-  --user "$(id -u):$(id -g)" \
   -v "$root:/src:ro" \
   -v "$out:/out" \
   -e NETUI_VERSION="$version" \
