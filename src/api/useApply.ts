@@ -151,24 +151,30 @@ export function useApplyController(deps: () => ApplyDeps = browserDeps, target: 
   const qc = useQueryClient();
   const [state, setState] = useState<ApplyState>({ step: 'idle' });
   const planRef = useRef<ApplyPlan | null>(null);
+  const busyRef = useRef(false);
 
   const refresh = useCallback(() => qc.invalidateQueries(), [qc]);
 
-  const openReview = useCallback(async (plan: ApplyPlan, staged = false) => {
-    const all = await target.changes();
-    // Show every staged package, not only the ones just touched: anything
-    // staged in this session goes out with the apply.
-    const changes = Object.fromEntries(Object.entries(all).filter(([, c]) => c.length > 0));
-    const packages = [...new Set([...plan.packages, ...Object.keys(changes)])];
-    // Changes found staged come without ops: read their impact from the changes.
-    const impact = staged ? await target.stagedImpact?.(changes, planTimeout(plan)).catch(() => undefined) : undefined;
-    const full = withImpact({ ...plan, packages }, impact);
-    planRef.current = full;
-    setState({ step: 'review', changes, plan: full });
-  }, []);
+  const openReview = useCallback(
+    async (plan: ApplyPlan, staged = false) => {
+      const all = await target.changes();
+      // Show every staged package, not only the ones just touched: anything
+      // staged in this session goes out with the apply.
+      const changes = Object.fromEntries(Object.entries(all).filter(([, c]) => c.length > 0));
+      const packages = [...new Set([...plan.packages, ...Object.keys(changes)])];
+      // Changes found staged come without ops: read their impact from the changes.
+      const impact = staged ? await target.stagedImpact?.(changes, planTimeout(plan)).catch(() => undefined) : undefined;
+      const full = withImpact({ ...plan, packages }, impact);
+      planRef.current = full;
+      setState({ step: 'review', changes, plan: full });
+    },
+    [target],
+  );
 
   const start = useCallback<ApplyApi['start']>(
     async (ops, extra = {}) => {
+      if (busyRef.current) return;
+      busyRef.current = true;
       const packages = [...new Set(ops.map((o) => o.config))];
       setState({ step: 'staging' });
       try {
@@ -180,6 +186,8 @@ export function useApplyController(deps: () => ApplyDeps = browserDeps, target: 
         // Leave nothing half-staged behind.
         await target.revert(packages).catch(() => {});
         setState({ step: 'error', message: message(err), packages });
+      } finally {
+        busyRef.current = false;
       }
     },
     [openReview, target],
@@ -187,11 +195,15 @@ export function useApplyController(deps: () => ApplyDeps = browserDeps, target: 
 
   const review = useCallback<ApplyApi['review']>(
     async (packages = []) => {
+      if (busyRef.current) return;
+      busyRef.current = true;
       setState({ step: 'staging' });
       try {
         await openReview({ packages }, true);
       } catch (err) {
         setState({ step: 'error', message: message(err), packages });
+      } finally {
+        busyRef.current = false;
       }
     },
     [openReview],
@@ -199,7 +211,9 @@ export function useApplyController(deps: () => ApplyDeps = browserDeps, target: 
 
   const confirm = useCallback(async () => {
     const plan = planRef.current;
-    if (!plan) return;
+    if (!plan || busyRef.current) return;
+    busyRef.current = true;
+    planRef.current = null;
     setState({ step: 'running', phase: { phase: 'applying' }, plan });
     try {
       await target.begin?.(plan.packages);
@@ -216,10 +230,14 @@ export function useApplyController(deps: () => ApplyDeps = browserDeps, target: 
     } catch (err) {
       setState({ step: 'error', message: message(err), packages: [...plan.packages] });
       await refresh();
+    } finally {
+      busyRef.current = false;
     }
   }, [deps, refresh, target]);
 
   const discard = useCallback(async () => {
+    if (busyRef.current) return;
+    busyRef.current = true;
     const packages = planRef.current?.packages ?? (state.step === 'error' ? state.packages : []);
     setState({ step: 'staging' });
     try {
@@ -228,6 +246,8 @@ export function useApplyController(deps: () => ApplyDeps = browserDeps, target: 
       setState({ step: 'idle' });
     } catch (err) {
       setState({ step: 'error', message: message(err), packages: [...packages] });
+    } finally {
+      busyRef.current = false;
     }
     await refresh();
   }, [refresh, state, target]);
