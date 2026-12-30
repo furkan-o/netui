@@ -22,12 +22,13 @@ fi
 out="$root/out/$sdk"
 rm -rf "$out"
 mkdir -p "$out"
-# The SDK runs as its own user (uid 1000); let it write here whatever our uid is.
-chmod a+rwx "$out"
+# The SDK runs as its own user (uid 1000); keep world-write off where possible.
+chmod 0770 "$out"
 
 # The images default to mirror-03, which is slow from GitHub's runners (~10 min
 # vs seconds). setup.sh still checks the GPG-signed sha256sums whatever the host.
 docker run --rm \
+  --user "$(id -u):$(id -g)" \
   -v "$root:/src:ro" \
   -v "$out:/out" \
   -e NETUI_VERSION="$version" \
@@ -44,3 +45,7 @@ docker run --rm \
   '
 
 ls -l "$out"
+compgen -G "$out/netui*.apk" >/dev/null || compgen -G "$out/netui*.ipk" >/dev/null || {
+  echo "build-package.sh: no package artifacts produced in $out" >&2
+  exit 1
+}

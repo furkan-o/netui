@@ -29,9 +29,11 @@ else
   user="${1:-root}"
   source="$user@$host"
   [[ -n "${NETUI_DEVICE:-}" ]] && out="$out/$NETUI_DEVICE"
-  ctl="$(mktemp -u /tmp/netui-ssh.XXXXXX)"
+  ctl_dir="$(mktemp -d /tmp/netui-ssh.XXXXXX)"
+  chmod 0700 "$ctl_dir"
+  ctl="$ctl_dir/sock"
   ssh_opts=(-o ControlMaster=auto -o ControlPath="$ctl" -o ControlPersist=30 -o BatchMode=yes)
-  trap 'ssh "${ssh_opts[@]}" -O exit "$user@$host" 2>/dev/null || true' EXIT
+  trap 'ssh "${ssh_opts[@]}" -O exit "$user@$host" 2>/dev/null || true; rm -rf "$ctl_dir"' EXIT
   remote() { ssh "${ssh_opts[@]}" "$user@$host" "$@"; }
 fi
 mkdir -p "$out"
@@ -66,7 +68,7 @@ echo "Recording from $source into $out"
 
 remote cat /etc/openwrt_release >"$out/_openwrt_release.txt"
 for obj in network.interface network.device iwinfo luci-rpc system uci session log luci luci.upnp luci.ddns luci.wireguard hostapd; do
-  remote ubus -v list "$obj"
+  remote ubus -v list "$obj" || true
 done >"$out/_ubus_list.txt"
 echo "  ok   _openwrt_release.txt, _ubus_list.txt"
 

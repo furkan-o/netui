@@ -62,7 +62,9 @@ done <"$CONFIG"
 
 # No stdin for ssh: it would eat the rest of the config.
 R() { ${SSH[$1]} "root@${HOST[$1]}" "$2" </dev/null 2>/dev/null | grep -v -e 'post-quantum' -e 'store now, decrypt' -e 'server may need'; }
-json() { python3 -c "import json,sys; d=json.load(sys.stdin); print(eval(sys.argv[1]))" "$1" 2>/dev/null; }
+# Safe JSON lookups via jq (no eval).
+json_status() { jq -r 'if has("result") then .result[0] else .error.code end // empty' 2>/dev/null; }
+json_sid() { jq -r '.result[1].ubus_rpc_session // empty' 2>/dev/null; }
 
 # rpcd over HTTP as a given session.
 SID=''
@@ -77,7 +79,7 @@ read_check() { # host label object method [args]
 	t0=$(date +%s%N)
 	out=$(ubus "$1" "$3" "$4" "${5:-}")
 	local ms=$((($(date +%s%N) - t0) / 1000000))
-	st=$(printf '%s' "$out" | json 'd["result"][0] if "result" in d else d["error"]["code"]')
+	st=$(printf '%s' "$out" | json_status)
 	case "$st" in
 	0) result PASS "  $2" "$ms ms" ;;
 	-32000 | 4)
@@ -108,12 +110,16 @@ check_router() {
 			return
 		fi
 	fi
-	local live
-	live=$(ssh-keyscan -t ed25519 -T 5 "$host" 2>/dev/null | ssh-keygen -lf - 2>/dev/null | awk '{print $2}')
+	local live raw_key kh
+	raw_key=$(ssh-keyscan -t ed25519 -T 5 "$host" 2>/dev/null | head -n 1)
+	live=$(printf '%s\n' "$raw_key" | ssh-keygen -lf - 2>/dev/null | awk '{print $2}')
 	if [ "$live" != "$key" ]; then
 		result FAIL "identity: host key" "${live:-no answer} is not $key: skipped, nothing sent"
 		return
 	fi
+	kh=$(mktemp /tmp/netui-bench-kh.XXXXXX)
+	printf '%s\n' "$raw_key" >"$kh"
+	SSH[$name]="${SSH[$name]} -o UserKnownHostsFile=$kh -o StrictHostKeyChecking=yes"
 	result PASS "identity" "host key and route"
 
 	# --- What it runs.
@@ -152,7 +158,7 @@ check_router() {
 			grep -q '"Object not found"' <<<"$login" || break
 			sleep 1
 		done
-		SID=$(json 'd["result"][1]["ubus_rpc_session"]' <<<"$login" 2>/dev/null)
+		SID=$(json_sid <<<"$login" 2>/dev/null)
 		if [ -z "$SID" ]; then
 			result FAIL "sign in as netui's ACL" "no session: ${login:0:160}"
 		else
@@ -176,7 +182,7 @@ check_router() {
 
 			# --- Access points through the gateway's relay.
 			local aps
-			aps=$(ubus "$host" netui.devices list | json '"\n".join("|".join([x["mac"], x.get("name",""), str(x.get("online")), str(x.get("verified")), str(x.get("secure")), str(x.get("monitor", False))]) for x in d["result"][1].get("devices", []))')
+			aps=$(ubus "$host" netui.devices list | jq -r '(.result[1].devices // [])[] | [.mac, (.name // ""), (.online|tostring), (.verified|tostring), (.secure|tostring), ((.monitor // false)|tostring)] | join("|")' 2>/dev/null)
 			while IFS='|' read -r mac apname online verified secure monitor; do
 				[ -n "$mac" ] || continue
 				if [ "$online" != True ]; then result FAIL "  AP $apname" "offline"; continue; fi
@@ -187,7 +193,7 @@ check_router() {
 				out=$(ubus "$host" netui.devices batch "{\"mac\":\"$mac\",\"calls\":[{\"object\":\"system\",\"method\":\"board\",\"args\":{}},{\"object\":\"netui.agent\",\"method\":\"bridge\",\"args\":{}}]}")
 				ms=$((($(date +%s%N) - t0) / 1000000))
 				local bridge
-				bridge=$(printf '%s' "$out" | json '(lambda r: ("%d hosts" % len(r["data"]["hosts"])) if r.get("status") == 0 and "hosts" in r.get("data", {}) else ("older agent" if r.get("status") == 3 else "error " + str(r)[:80]))(d["result"][1]["results"][1])' 2>/dev/null)
+				bridge=$(printf '%s' "$out" | jq -r '(.result[1].results[1]) as $r | if ($r.status == 0 and ($r.data | has("hosts"))) then "\($r.data.hosts | length) hosts" elif $r.status == 3 then "older agent" else "error \($r | tostring | .[0:80])" end' 2>/dev/null)
 				if printf '%s' "$out" | grep -q '"board_name"' && [[ "$bridge" != error* && -n "$bridge" ]]; then
 					result PASS "  AP $apname" "online, verified, secure; relayed read $ms ms, bridge table: $bridge$([ "$monitor" = True ] && echo ', monitored')"
 				else
@@ -202,7 +208,8 @@ check_router() {
 		# --- The VPN service.
 		if [ -n "$(R "$name" 'uci -q get network.vpnclient')" ]; then
 			local vpn
-			vpn=$(R "$name" 'echo "$(( $(date +%s) - $(wg show vpnclient latest-handshakes 2>/dev/null | awk "{print \$2}" | sort -n | tail -1) ))"
+			vpn=$(R "$name" 'hs=$(wg show vpnclient latest-handshakes 2>/dev/null | awk "{print \$2}" | sort -n | tail -1)
+				echo "$(( $(date +%s) - ${hs:-0} ))"
 				uci -q get network.vpnclient.disabled; echo
 				uci -q get network.netui_vpnclient_peer.allowed_ips | grep -c "::/0"
 				uci -q get network.netui_vpnclient_all >/dev/null && echo all || echo some
@@ -255,7 +262,7 @@ check_router() {
 		echo "--- stress.sh on $name"
 		local out
 		[ -n "$from" ] || from=$(ip route get "$host" 2>/dev/null | awk '{for (i = 1; i <= NF; i++) if ($i == "src") print $(i + 1)}' | head -1)
-		out=$(scripts/stress.sh --installed --ssh "${SSH[$name]}" --scp "${SSH[$name]} --scp -O" ${from:+--from $from} "$host" </dev/null 2>&1)
+		out=$(scripts/stress.sh --installed --ssh "${SSH[$name]}" --scp "scp -O -o UserKnownHostsFile=$kh -o StrictHostKeyChecking=yes" ${from:+--from $from} "$host" </dev/null 2>&1)
 		local st=$?
 		sed -n '/^=== /,$p' <<<"$out" | grep -E '^(PASS|FAIL|INFO|SKIP) ' | sed 's/^/  /'
 		# Stopped before any result: show why.

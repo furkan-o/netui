@@ -33,7 +33,9 @@ save() {
 	tmp="$BEFORE.new"
 	rm -rf "$tmp"
 	mkdir -p "$tmp/config"
-	cp -p /etc/config/* "$tmp/config/"
+	for f in /etc/config/*; do
+		[ -f "$f" ] && cp -p "$f" "$tmp/config/"
+	done
 	grep '^root:' /etc/shadow >"$tmp/shadow-root" || true
 	for f in crt key; do
 		path=$(uci -q get "uhttpd.main.$([ $f = crt ] && echo cert || echo key)" || echo "/etc/uhttpd.$f")
@@ -45,6 +47,7 @@ save() {
 	/etc/init.d/firewall enabled 2>/dev/null && : >"$tmp/firewall-enabled"
 	cp /usr/libexec/netui-agent/restore "$tmp/restore.sh"
 	date +%s >"$tmp/saved-at"
+	rm -rf "$BEFORE"
 	mv "$tmp" "$BEFORE"
 }
 
@@ -64,7 +67,7 @@ fi
 # longer has a WAN (an earlier adoption: netui's VLAN layout carries it).
 add_wan=
 if [ -n "$wan_dev" ] && uci -q get network.wan >/dev/null &&
-	! uci -q get "network.$br.ports" | tr ' ' '\n' | grep -qx "$wan_dev"; then
+	! uci -q get "network.$br.ports" | tr ' ' '\n' | grep -qxF "$wan_dev"; then
 	add_wan=1
 fi
 # A VLAN-filtering bridge needs per-VLAN port membership: do not guess.
@@ -113,10 +116,12 @@ else
 		uci -q delete "network.lan.$o" || true
 	done
 fi
-uci set dhcp.lan.ignore='1'
-uci set dhcp.lan.ra='disabled'
-uci set dhcp.lan.dhcpv6='disabled'
-uci set dhcp.lan.ndp='disabled'
+if uci -q get dhcp.lan >/dev/null; then
+	uci set dhcp.lan.ignore='1'
+	uci set dhcp.lan.ra='disabled'
+	uci set dhcp.lan.dhcpv6='disabled'
+	uci set dhcp.lan.ndp='disabled'
+fi
 uci commit network
 uci commit dhcp
 
