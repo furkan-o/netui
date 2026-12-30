@@ -125,12 +125,25 @@ export function wallClock(at: Date, zone?: string): WallClock {
   return { day: (at.getDay() + 6) % 7, minutes: at.getHours() * 60 + at.getMinutes() };
 }
 
-/** Epoch seconds of the next `HH:MM` on the router's clock after `at`. */
+/** Epoch seconds of the next `HH:MM` on the router's clock after `at`, accounting for DST transitions. */
 export function nextClockTime(hhmm: string, at: Date, zone?: string): number {
   const target = minutes(hhmm) ?? 7 * 60;
+  const baseMs = Math.floor(at.getTime() / 60_000) * 60_000;
   const wall = wallClock(at, zone);
   const ahead = (target - wall.minutes + 1440) % 1440 || 1440;
-  return Math.floor(at.getTime() / 60_000) * 60 + ahead * 60;
+  let candidateMs = baseMs + ahead * 60_000;
+  // Refine for DST offset shifts between `at` and `candidateMs`.
+  for (let i = 0; i < 2; i++) {
+    const cw = wallClock(new Date(candidateMs), zone);
+    let diff = target - cw.minutes;
+    if (diff > 720) diff -= 1440;
+    else if (diff < -720) diff += 1440;
+    if (diff === 0) break;
+    const nextMs = candidateMs + diff * 60_000;
+    if (nextMs <= baseMs) break;
+    candidateMs = nextMs;
+  }
+  return Math.floor(candidateMs / 1000);
 }
 
 /**
