@@ -1,4 +1,5 @@
 import { useState } from 'preact/hooks';
+import { useCopyFeedback } from '../../lib/clipboard';
 import type { WgKeyPair, WgPsk } from '../../api/types';
 import { call } from '../../api/ubus';
 import type { Subnet } from '../../model/network';
@@ -165,7 +166,7 @@ export function ClientConfigModal({
   onClose: () => void;
 }) {
   const [tunnel, setTunnel] = useState<Tunnel>('full');
-  const [copied, setCopied] = useState(false);
+  const { copied, copy } = useCopyFeedback(0);
   const [downloaded, setDownloaded] = useState(false);
   const [confirmClose, setConfirmClose] = useState(false);
   const saved = copied || downloaded;
@@ -191,7 +192,7 @@ export function ClientConfigModal({
         <>
           <Button
             onClick={() => {
-              void navigator.clipboard?.writeText(text).then(() => setCopied(true)).catch(() => {});
+              void copy(text);
             }}
           >
             <IconCopy size={14} /> {copied ? 'Copied' : 'Copy'}

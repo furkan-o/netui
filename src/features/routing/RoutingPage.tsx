@@ -383,7 +383,15 @@ function RoutesTab({ network }: { network: UciConfig | undefined }) {
                     {networkLabel(r.interface)}{' '}
                     {r.device !== networkLabel(r.interface) && <span class="font-mono text-xs text-muted">{r.device}</span>}
                   </td>
-                  <td>{r.kind === 'connected' ? <Pill>Connected</Pill> : <Pill>Route</Pill>}</td>
+                  <td>
+                    {r.kind === 'connected' ? <Pill>Connected</Pill> : <Pill>Route</Pill>}
+                    {r.table !== undefined && r.table !== 254 && r.table !== '254' && r.table !== 'main' && (
+                      <>
+                        {' '}
+                        <Pill>Table {r.table}</Pill>
+                      </>
+                    )}
+                  </td>
                 </tr>
               ))}
             </tbody>

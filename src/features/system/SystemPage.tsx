@@ -3,7 +3,7 @@ import { lazy, Suspense } from 'preact/compat';
 import { onlineManager, useQueryClient } from '@tanstack/react-query';
 import { useLocaltime, useSystemBoard, useSystemInfo, useTimezones, useUci, firstError } from '../../api/queries';
 import { useApply } from '../../api/useApply';
-import { expireSession, getSession } from '../../api/ubus';
+import { expireSession, isReadOnly } from '../../api/ubus';
 import { useFirmware } from '../../api/useFirmware';
 import type { RestartResult } from '../../api/firmware';
 import { splitList } from '../../model/dns';
@@ -247,7 +247,7 @@ function FirmwareCard() {
   return (
     <Card title="Firmware">
       <FirmwarePanel fw={fw} what="router" fullscreen caution={<AgentsFirst />} />
-      {!getSession()?.readOnly && (
+      {!isReadOnly() && (
         <p class="mt-3 border-t border-line pt-3 text-xs text-muted">
           Have an image file?{' '}
           <button type="button" class="text-accent hover:underline" onClick={() => setUploading(true)}>
@@ -300,7 +300,7 @@ function Restart() {
           <div>Restart router</div>
           <div class="text-xs text-muted">All networks and WiFi go down for a minute or two.</div>
         </div>
-        {!getSession()?.readOnly && (
+        {!isReadOnly() && (
           <Button variant="danger" onClick={() => setAsking(true)}>
             <IconPower size={14} /> Restart
           </Button>
@@ -358,7 +358,7 @@ export function SystemPage() {
         <div class="space-y-4">
           <GeneralCard />
           <Restart />
-          {!getSession()?.readOnly && <BackupCard />}
+          {!isReadOnly() && <BackupCard />}
           <AdminsCard />
           <HttpsCard />
           <RootPasswordCard />

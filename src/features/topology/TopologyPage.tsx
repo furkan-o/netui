@@ -5,6 +5,7 @@ import {
   firstError,
   useBridgeHosts,
   useDeviceLinks,
+  useDevices,
   useUci,
   useDeviceRadios,
   useInterfaces,
@@ -520,6 +521,7 @@ function useWires(box: { current: HTMLDivElement | null }, wires: Wire[]) {
 
 export function TopologyPage() {
   const ifaces = useInterfaces();
+  const devices = useDevices(10_000);
   const board = useSystemBoard();
   const info = useSystemInfo();
   const { sw, chip, error: swError } = useSwitch();
@@ -554,8 +556,9 @@ export function TopologyPage() {
         return cl ? displayName(cl) : mac;
       },
       !!w1?.up && !!w1.gateway,
+      devices.data,
     );
-  }, [network.data, mwan3.data, wireless.data, ifaces.data, clients]);
+  }, [network.data, mwan3.data, wireless.data, ifaces.data, clients, devices.data]);
 
   const topo = useMemo(() => {
     const viaLan = ifaces.data ? lanUplink(ifaces.data, wanNetworks(firewall.data, network.data)) : undefined;

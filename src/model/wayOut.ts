@@ -16,8 +16,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useDevices, useInterfaces, useUci, vpnKeys } from '../api/queries';
 import { read } from '../api/ubus';
 import { usePackages } from '../api/packages';
-import type { WgInstances } from '../api/types';
-import type { InterfaceDump, UciConfig } from '../api/types';
+import type { DeviceStatusMap, InterfaceDump, UciConfig, WgInstances } from '../api/types';
 import { readMultiWan, wan2State, type MultiWan, type Wan2State } from './multiwan';
 import { findUplink, lanUplink, networkLabel, uplinkOnline, wanNetworks, type Uplink } from './network';
 import type { VpnClient } from './vpnClient';
@@ -152,12 +151,20 @@ export function vpnSummary(c: VpnClient | undefined, wgRead: boolean): VpnSummar
 }
 
 /** Multi-WAN's two connections, when it is set up. */
-function multiwanState(network: UciConfig, mwan3: UciConfig, wireless: UciConfig | undefined, dump: InterfaceDump) {
+function multiwanState(
+  network: UciConfig,
+  mwan3: UciConfig,
+  wireless: UciConfig | undefined,
+  dump: InterfaceDump,
+  devices?: DeviceStatusMap,
+) {
   const m = readMultiWan(network, mwan3, wireless);
   if (!m.supported || !m.enabled) return undefined;
   const up = (name: string) => {
     const x = dump.interface.find((i) => i.interface === name);
-    return !!x?.up && !!x.route?.some((r) => r.target === '0.0.0.0' && r.mask === 0);
+    if (!x?.up) return false;
+    const gw = x.route?.find((r) => r.target === '0.0.0.0' && r.mask === 0)?.nexthop;
+    return uplinkOnline({ name, up: x.up, proto: x.proto, device: x.l3_device ?? x.device, gateway: gw, dns: [] }, devices);
   };
   const wan1 = up('wan');
   return { mode: m.mode, wan1, wan2: wan2State(m, up('wanb'), false, wan1) };
@@ -200,8 +207,10 @@ export function useWayOut(): WayOut & { uplink?: Uplink; viaLan: boolean } {
   }, [hasVpn, vpnModel, network.data, firewall.data, dump, wg.data, dhcp.data]);
   const multiwan = useMemo(
     () =>
-      hasMwan && mwanInstalled !== false && network.data && mwan3.data && dump ? multiwanState(network.data, mwan3.data, wireless.data, dump) : undefined,
-    [hasMwan, mwanInstalled, network.data, mwan3.data, wireless.data, dump],
+      hasMwan && mwanInstalled !== false && network.data && mwan3.data && dump
+        ? multiwanState(network.data, mwan3.data, wireless.data, dump, devices.data)
+        : undefined,
+    [hasMwan, mwanInstalled, network.data, mwan3.data, wireless.data, dump, devices.data],
   );
 
   return {

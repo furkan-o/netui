@@ -529,6 +529,22 @@ function keepBool(before: UciSection | undefined, key: string, want: boolean): s
   return want ? '1' : '';
 }
 
+export function validateWifiKey(key: string, security: Security, opts?: { shortMessage?: boolean }): string | null {
+  if (security === 'psk2' || security === 'psk-mixed') {
+    if (!/^([\x20-\x7e]{8,63}|[0-9a-fA-F]{64})$/.test(key)) {
+      return opts?.shortMessage
+        ? 'Use 8 to 63 characters.'
+        : 'Password must be 8 to 63 printable ASCII characters (or 64 hex digits).';
+    }
+    return null;
+  }
+  const bytes = new TextEncoder().encode(key).length;
+  if (/[\x00-\x1f\x7f]/.test(key) || bytes < 8 || bytes > 63) {
+    return opts?.shortMessage ? 'Use 8 to 63 characters.' : 'Password must be 8 to 63 bytes without control characters.';
+  }
+  return null;
+}
+
 export function validateWlan(
   d: WlanDraft,
   others: Wlan[],
@@ -539,16 +555,8 @@ export function validateWlan(
   if (others.some((w) => w.ssid === d.ssid)) return `A WiFi network named "${d.ssid}" already exists.`;
   if (d.radios.length === 0) return 'Select at least one band.';
   if (needsKey(d.security)) {
-    if (d.security === 'psk2' || d.security === 'psk-mixed') {
-      if (!/^([\x20-\x7e]{8,63}|[0-9a-fA-F]{64})$/.test(d.key)) {
-        return 'Password must be 8 to 63 printable ASCII characters (or 64 hex digits).';
-      }
-    } else {
-      const bytes = new TextEncoder().encode(d.key).length;
-      if (/[\x00-\x1f\x7f]/.test(d.key) || bytes < 8 || bytes > 63) {
-        return 'Password must be 8 to 63 bytes without control characters.';
-      }
-    }
+    const err = validateWifiKey(d.key, d.security);
+    if (err) return err;
   }
   const sixG = ctx.radios?.some((r) => r.band === '6g' && d.radios.includes(r.section));
   if (sixG && d.security !== 'sae' && d.security !== 'owe') return '6 GHz requires WPA3 or Enhanced Open.';

@@ -1,6 +1,6 @@
 import type { ComponentChildren } from 'preact';
 import { useState } from 'preact/hooks';
-import { getSession } from '../api/ubus';
+import { isReadOnly } from '../api/ubus';
 import type { FirmwareControl } from '../api/useFirmware';
 import { PHASE_LABEL } from '../model/firmware';
 import { FullscreenDialog, Modal } from './overlay';
@@ -76,7 +76,7 @@ export function FirmwarePanel({
           <div>OpenWrt {v.installed ?? '—'}</div>
           <div class="text-xs text-muted">{summary}</div>
         </div>
-        {!getSession()?.readOnly && (
+        {!isReadOnly() && (
           <div class="flex shrink-0 gap-2">
             {update && !step && (
               <Button variant="primary" disabled={busy} onClick={() => setConfirm(update)}>
@@ -134,7 +134,7 @@ export function FirmwarePanel({
         </Banner>
       )}
 
-      {v.newerRelease && !busy && !getSession()?.readOnly && (
+      {v.newerRelease && !busy && !isReadOnly() && (
         <p class="text-xs text-muted">
           OpenWrt {v.newerRelease} is out, a major release.{' '}
           <button type="button" class="text-accent hover:underline" onClick={() => setConfirm(v.newerRelease!)}>

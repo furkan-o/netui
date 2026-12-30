@@ -2,6 +2,7 @@ import { useEffect, useState } from 'preact/hooks';
 import { planTimeout, type ApplyPhase, type ApplyPlan, type ApplyResult } from '../api/apply';
 import type { UciChange, UciSection } from '../api/types';
 import { isHostName } from '../lib/ip';
+import { SECRET_OPTION } from '../lib/secrets';
 import { SHARE_SECTION } from '../model/shareOrder';
 import type { ApplyController } from '../api/useApply';
 import { Modal } from './overlay';
@@ -159,8 +160,7 @@ export function sectionLabelFor(s: UciSection | undefined, section: string, pkg:
 /** A label after "New": lowercase first letter, unless it starts an abbreviation (IPv6, DHCP). */
 const midSentence = (label: string) => (/^[A-Z][a-z]*(\s|$)/.test(label) ? label[0]!.toLowerCase() + label.slice(1) : label);
 
-const SECRET = /(^|_)(key[0-9]?|password[0-9]?|passphrase|passwd|pwd|psk|token|secret)$/i;
-const shown = (option: string | undefined, value: string | undefined) => (SECRET.test(option ?? '') ? '••••••••' : value);
+const shown = (option: string | undefined, value: string | undefined) => (SECRET_OPTION.test(option ?? '') ? '••••••••' : value);
 
 function Marker({ kind }: { kind: ChangeLine['kind'] }) {
   return (

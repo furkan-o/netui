@@ -105,6 +105,7 @@ export interface ActiveRoute {
   interface: string;
   device?: string;
   kind: 'connected' | 'route';
+  table?: number | string;
 }
 
 /** Connected subnets and netifd routes of every up interface, IPv4 first. */
@@ -120,7 +121,14 @@ export function activeRoutes(dump: InterfaceDump): ActiveRoute[] {
     }
     for (const r of i.route ?? []) {
       const onLink = !r.nexthop || r.nexthop === '0.0.0.0' || r.nexthop === '::';
-      out.push({ target: `${r.target}/${r.mask}`, via: onLink ? '' : r.nexthop, interface: i.interface, device, kind: 'route' });
+      out.push({
+        target: `${r.target}/${r.mask}`,
+        via: onLink ? '' : r.nexthop,
+        interface: i.interface,
+        device,
+        kind: 'route',
+        ...(r.table !== undefined ? { table: r.table } : {}),
+      });
     }
   }
   const v6 = (r: ActiveRoute) => (r.target.includes(':') ? 1 : 0);

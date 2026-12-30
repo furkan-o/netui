@@ -23,7 +23,7 @@ import { Banner, Button, Card, Detail, Dot, Empty, LoadError, Page, Spinner, Sta
 import { AddClientDrawer, ClientConfigModal, type PendingClient } from './ClientForms';
 import { ConfirmModal, CreateServerDrawer, EditServerDrawer, PLAN } from './ServerForms';
 
-// The router as a VPN client: loaded on demand, few set one up.
+import { useCopyFeedback } from '../../lib/clipboard';
 const VpnClientSection = lazy(() => import('./VpnClient').then((m) => ({ default: m.VpnClientSection })));
 const TailscaleCard = lazy(() => import('./Tailscale').then((m) => ({ default: m.TailscaleCard })));
 const TunnelCard = lazy(() => import('./Tunnel').then((m) => ({ default: m.TunnelCard })));
@@ -31,14 +31,14 @@ const TunnelCard = lazy(() => import('./Tunnel').then((m) => ({ default: m.Tunne
 type Panel = { kind: 'create' } | { kind: 'edit'; iface: string } | { kind: 'client'; iface: string } | null;
 
 function CopyButton({ text, label }: { text: string; label: string }) {
-  const [done, setDone] = useState(false);
+  const { copied: done, copy } = useCopyFeedback(0);
   return (
     <button
       type="button"
       aria-label={label}
       title={done ? 'Copied' : label}
       class="rounded p-1 text-muted hover:bg-hover hover:text-fg"
-      onClick={() => void navigator.clipboard?.writeText(text).then(() => setDone(true)).catch(() => {})}
+      onClick={() => void copy(text)}
     >
       <IconCopy size={14} />
     </button>

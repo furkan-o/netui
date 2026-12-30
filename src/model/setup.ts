@@ -8,7 +8,7 @@
 import type { UciConfig, UciValue } from '../api/types';
 import { bool, sectionsOfType, str, type UciOp } from '../api/uci';
 import type { Timezone } from './system';
-import { isPlaceholderIface, radioBand } from './wifi';
+import { isPlaceholderIface, radioBand, validateWifiKey } from './wifi';
 
 /** WiFi as a fresh install leaves it: networks named OpenWrt, open, disabled. */
 export function isFreshWifi(wireless: UciConfig): boolean {
@@ -37,10 +37,8 @@ export function validateSetupWifi(d: SetupWifi): Partial<Record<keyof SetupWifi,
   const len = new TextEncoder().encode(d.ssid).length;
   if (!d.ssid.trim()) e.ssid = 'Give your WiFi a name.';
   else if (len > 32) e.ssid = 'At most 32 bytes.';
-  const pwBytes = new TextEncoder().encode(d.password).length;
-  if (/[\x00-\x1f\x7f]/.test(d.password) || pwBytes < 8 || pwBytes > 63) {
-    e.password = 'Use 8 to 63 characters.';
-  }
+  const pwErr = validateWifiKey(d.password, 'sae-mixed', { shortMessage: true });
+  if (pwErr) e.password = pwErr;
   if (!/^[A-Z]{2}$/.test(d.country)) e.country = 'Choose your country.';
   return e;
 }

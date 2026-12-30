@@ -10,7 +10,7 @@ import { normalizeUsage } from '../../model/usage';
 import { limitSummary } from '../../model/speedLimit';
 import { SpeedLimit } from './SpeedLimit';
 import { useApply } from '../../api/useApply';
-import { getSession } from '../../api/ubus';
+import { isReadOnly } from '../../api/ubus';
 import {
   clientAddresses,
   clientSettings,
@@ -224,7 +224,7 @@ function Reconnect({ c }: { c: Client }) {
       <p class="text-muted">
         {state.done ? 'Disconnected. The device should rejoin within a few seconds.' : 'Disconnect the device so it joins again.'}
       </p>
-      <Button onClick={() => setConfirming(true)} disabled={!!getSession()?.readOnly}>
+      <Button onClick={() => setConfirming(true)} disabled={!!isReadOnly()}>
         Reconnect
       </Button>
       {confirming && (
@@ -283,7 +283,7 @@ function Wake({ c }: { c: Client }) {
       <p class={state.error ? 'text-bad' : 'text-muted'} role={state.error ? 'alert' : undefined}>
         {state.error ?? (state.done ? 'Wake-up sent. A sleeping device takes a moment to come online.' : 'Turn on a sleeping or switched-off device that supports Wake-on-LAN.')}
       </p>
-      <Button onClick={run} disabled={!device || state.busy || !!getSession()?.readOnly}>
+      <Button onClick={run} disabled={!device || state.busy || !!isReadOnly()}>
         Wake
       </Button>
     </div>
@@ -502,14 +502,14 @@ function Settings({ c, clients, subnets, dhcp, fw }: { c: Client; clients: Clien
         {waiting && fw && (
           <div class="space-y-3 border-b border-line py-2.5">
             <p class="text-muted">{waitingText(c)}</p>
-            {!getSession()?.readOnly && (
+            {!isReadOnly() && (
               <Button variant="primary" disabled={apply.busy} onClick={() => apply.start(approveOps(fw, [c]), { returnTo: path(c) })}>
                 Approve
               </Button>
             )}
           </div>
         )}
-        {approvedHere && fw && !getSession()?.readOnly && (
+        {approvedHere && fw && !isReadOnly() && (
           <div class="flex items-center justify-between gap-4 border-b border-line py-2.5">
             <p class="text-muted">Approved on {networkLabel(c.network!)}, where new devices wait for approval.</p>
             <Button disabled={apply.busy} onClick={() => apply.start(unapproveOps(fw, c), { returnTo: path(c) })}>
@@ -663,7 +663,7 @@ export function ClientsPage() {
             tone="warn"
             role="status"
             actions={
-              !getSession()?.readOnly && (
+              !isReadOnly() && (
                 <Button disabled={apply.busy} onClick={() => apply.start(approveOps(firewall.data!, waiting), { returnTo: '/clients' })}>
                   Approve {waiting.length === 1 ? 'It' : `All ${waiting.length}`}
                 </Button>

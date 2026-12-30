@@ -1,7 +1,8 @@
 import { useState } from 'preact/hooks';
 import { gatewaySshKey } from '../../api/devices';
 import type { ManagedDevice } from '../../api/types';
-import { getSession } from '../../api/ubus';
+import { isReadOnly } from '../../api/ubus';
+import { useCopyFeedback } from '../../lib/clipboard';
 import { AGENT_SSH, olderAgents } from '../../model/devices';
 import { Banner, Button } from '../../components/ui';
 import { IconCopy } from '../../components/icons';
@@ -15,10 +16,10 @@ import { IconCopy } from '../../components/icons';
  * (before 0.7.3).
  */
 export function SshKey({ device }: { device: ManagedDevice }) {
-  const readOnly = !!getSession()?.readOnly;
+  const readOnly = isReadOnly();
   const [line, setLine] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [copied, setCopied] = useState(false);
+  const { copied, copy } = useCopyFeedback(0);
 
   if (device.ssh_key === undefined) return null;
   if (device.ssh_key)
@@ -90,7 +91,7 @@ export function SshKey({ device }: { device: ManagedDevice }) {
             onFocus={(e) => e.currentTarget.select()}
           />
           {clipboard ? (
-            <Button onClick={() => void clipboard.writeText(line).then(() => setCopied(true)).catch(() => {})}>
+            <Button onClick={() => void copy(line)}>
               <IconCopy size={14} /> {copied ? 'Copied' : 'Copy'}
             </Button>
           ) : (

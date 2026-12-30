@@ -168,6 +168,8 @@ export function getSession(): Session | null {
   return s;
 }
 
+export const isReadOnly = () => !!getSession()?.readOnly;
+
 /** Drop the local session without notifying listeners (user-initiated logout). */
 export function clearSession(): void {
   sessionEpoch++;

@@ -1,6 +1,6 @@
 import { lazy, Suspense } from 'preact/compat';
 import { useEffect, useMemo, useState } from 'preact/hooks';
-import { getSession } from '../../api/ubus';
+import { isReadOnly } from '../../api/ubus';
 import { useLocation, useParams } from 'wouter-preact';
 import { useQueryClient } from '@tanstack/react-query';
 import { discoverDevices, syncDevices } from '../../api/devices';
@@ -26,9 +26,10 @@ import { formatDuration } from '../../lib/format';
 import { normalizeMac } from '../../lib/mac';
 import { IconAccessPoint, IconRouter } from '../../components/icons';
 import { Banner, Button, Card, Dot, Empty, LoadError, Page, Pill, Spinner } from '../../components/ui';
-import { AdoptModal } from './AdoptModal';
 import { DeviceDrawer } from './DeviceDrawer';
 
+// Loaded only when adopting a pending access point.
+const AdoptModal = lazy(() => import('./AdoptModal').then((m) => ({ default: m.AdoptModal })));
 // Loaded only when an access point's netui-agent is older than this netui.
 const AgentUpdates = lazy(() => import('./AgentUpdates').then((m) => ({ default: m.AgentUpdates })));
 
@@ -120,7 +121,7 @@ function PendingCard({ pending, onAdopt }: { pending: ReturnType<typeof usePendi
             {(pending.isFetching || unchecked > 0 || rescanning) && <Spinner />}
             {unchecked > 0 ? `Checking the LAN: ${unchecked} devices to go` : 'Scanning the LAN every 15 s'}
           </span>
-          {!getSession()?.readOnly && (
+          {!isReadOnly() && (
             <Button disabled={rescanning} onClick={() => void rescan()}>
               Scan Again
             </Button>
@@ -157,7 +158,7 @@ function PendingCard({ pending, onAdopt }: { pending: ReturnType<typeof usePendi
                   <td class="text-right">
                     <span class="inline-flex items-center gap-2">
                       {p.adopted && <Pill tone="warn">Managed by another gateway</Pill>}
-                      {!getSession()?.readOnly && (
+                      {!isReadOnly() && (
                         <Button variant={p.adopted ? 'secondary' : 'primary'} onClick={() => onAdopt(p)}>
                           Adopt
                         </Button>
@@ -248,16 +249,18 @@ export function DevicesPage() {
         <PendingCard pending={pending} onAdopt={setAdopting} />
       </div>
       {adopting && (
-        <AdoptModal
-          device={adopting}
-          onClose={() => setAdopting(null)}
-          onAdopted={(d) => {
-            setAdopting(null);
-            // A monitored one changes nothing, so it is back right away and gets no WiFi.
-            if (d.monitor) setFreshNote(`${d.name} is monitored now. Its settings are unchanged.`);
-            else setFresh((f) => [...f, d.mac]);
-          }}
-        />
+        <Suspense fallback={null}>
+          <AdoptModal
+            device={adopting}
+            onClose={() => setAdopting(null)}
+            onAdopted={(d) => {
+              setAdopting(null);
+              // A monitored one changes nothing, so it is back right away and gets no WiFi.
+              if (d.monitor) setFreshNote(`${d.name} is monitored now. Its settings are unchanged.`);
+              else setFresh((f) => [...f, d.mac]);
+            }}
+          />
+        </Suspense>
       )}
       {selected && <DeviceDrawer key={selected.mac} device={selected} onClose={() => navigate('/devices')} />}
     </Page>

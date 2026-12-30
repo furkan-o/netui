@@ -1,7 +1,7 @@
 import type { ComponentChildren } from 'preact';
 import { useMemo, useState } from 'preact/hooks';
 import { lazy, Suspense } from 'preact/compat';
-import { getSession } from '../../api/ubus';
+import { isReadOnly } from '../../api/ubus';
 import { useQueryClient } from '@tanstack/react-query';
 import { deleteUpnpRule, internetKeys, useDdnsStatus, useUpnpStatus } from '../../api/queries';
 import type { UciConfig, UpnpRule } from '../../api/types';
@@ -161,7 +161,7 @@ export function UpnpCard({ cfg }: { cfg: UciConfig }) {
           </>
         )}
         <SaveRow dirty={dirty} valid onReset={reset} onApply={() => void apply.start(upnpOps(draft, u, cfg), PLAN)} />
-        {u.enabled && !getSession()?.readOnly && (
+        {u.enabled && !isReadOnly() && (
           <Suspense fallback={null}>
             <UpnpAccess cfg={cfg} networks={u.networks} />
           </Suspense>
@@ -209,7 +209,7 @@ export function UpnpCard({ cfg }: { cfg: UciConfig }) {
                       <td class="text-muted">{r.descr || '—'}</td>
                       <td class="text-muted">{expires(r.expires)}</td>
                       <td class="text-right">
-                        {!getSession()?.readOnly && (
+                        {!isReadOnly() && (
                           <Button variant="ghost" aria-label={`Remove mapping ${r.proto} ${r.extport}`} onClick={() => setRemove(r)}>
                             <IconTrash size={14} />
                           </Button>

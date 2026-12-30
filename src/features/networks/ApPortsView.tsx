@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useState } from 'preact/hooks';
-import { getSession } from '../../api/ubus';
+import { isReadOnly } from '../../api/ubus';
 import { useQueryClient } from '@tanstack/react-query';
 import { deviceApplyDeps, deviceApplyTarget, syncDevices } from '../../api/devices';
 import { deviceKeys, useDeviceNetwork, useUci } from '../../api/queries';
@@ -125,7 +125,7 @@ export function ApPortsView({ device, sw }: { device: ManagedDevice; sw: Switch 
         <Banner
           role="status"
           actions={
-            !getSession()?.readOnly ? (
+            !isReadOnly() ? (
               <Button disabled={syncing} onClick={() => void carry()}>
                 {syncing && <Spinner />} Carry Them Now
               </Button>

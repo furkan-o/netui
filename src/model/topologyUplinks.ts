@@ -1,8 +1,8 @@
 // The boxes next to the internet connection on Topology: the VPN client and
 // multi-WAN's WAN2, with which traffic each carries.
 
-import type { InterfaceDump } from '../api/types';
-import type { Uplink } from './network';
+import type { DeviceStatusMap, InterfaceDump } from '../api/types';
+import { uplinkOnline, type Uplink } from './network';
 import { standbyIdle, wan2State, type MultiWan, type Wan2State } from './multiwan';
 import type { VpnClient } from './vpnClient';
 import type { WanChoice } from './wanRules';
@@ -80,9 +80,10 @@ export function topoWan2(
   pinned: { mac: string; choice: WanChoice }[],
   name: (mac: string) => string,
   wan1Online = false,
+  devices?: DeviceStatusMap,
 ): TopoWan2 | undefined {
   if (!m?.supported || !m.enabled) return undefined;
-  const online = !!up?.up && !!up.gateway;
+  const online = uplinkOnline(up, devices);
   const [role1, role2] =
     m.mode === 'balance'
       ? ['Shares new connections with WAN2', 'Shares new connections with WAN1']

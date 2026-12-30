@@ -1,5 +1,6 @@
 import type { ComponentChildren, JSX } from 'preact';
 import { useEffect, useId } from 'preact/hooks';
+import { isReadOnly } from '../api/ubus';
 
 // Shared presentational primitives: flat cards with 1px borders, dense 13px
 // type, one brand blue for actions. Color carries meaning (status, live data),
@@ -396,6 +397,10 @@ export function Spinner({ class: cls }: { class?: string }) {
       aria-label="Loading"
     />
   );
+}
+
+export function AdminOnly({ children }: { children: ComponentChildren }) {
+  return isReadOnly() ? null : <>{children}</>;
 }
 
 export function Empty({ children }: { children: ComponentChildren }) {

@@ -1,57 +1,19 @@
-import { useEffect, useRef, useState } from 'preact/hooks';
 import { HIDDEN_VALUE } from '../../api/uci';
+import { useCopyFeedback } from '../../lib/clipboard';
 import { needsKey, wifiQrPayload, type Wlan } from '../../model/wifi';
 import { Modal } from '../../components/overlay';
 import { QrCode } from '../../components/QrCode';
 import { Button } from '../../components/ui';
 
-/** Clipboard API where available (HTTPS); execCommand on plain HTTP, where it is not. */
-async function copyText(text: string): Promise<boolean> {
-  try {
-    await navigator.clipboard.writeText(text);
-    return true;
-  } catch {
-    const ta = document.createElement('textarea');
-    ta.value = text;
-    ta.setAttribute('readonly', '');
-    ta.style.position = 'fixed';
-    ta.style.opacity = '0';
-    document.body.append(ta);
-    ta.select();
-    const ok = document.execCommand?.('copy') ?? false;
-    ta.remove();
-    return ok;
-  }
-}
-
 function CopyRow({ label, value, mono }: { label: string; value: string; mono?: boolean }) {
-  const [copied, setCopied] = useState(false);
-  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  useEffect(
-    () => () => {
-      if (timerRef.current) clearTimeout(timerRef.current);
-    },
-    [],
-  );
+  const { copied, copy } = useCopyFeedback(1500);
   return (
     <div class="flex min-h-9 items-center justify-between gap-3 py-1.5">
       <div class="min-w-0">
         <div class="text-xs text-muted">{label}</div>
         <div class={mono ? 'font-mono break-all' : 'break-all'}>{value}</div>
       </div>
-      <Button
-        aria-label={`Copy ${label.toLowerCase()}`}
-        onClick={() =>
-          void copyText(value)
-            .then((ok) => {
-              if (!ok) return;
-              setCopied(true);
-              if (timerRef.current) clearTimeout(timerRef.current);
-              timerRef.current = setTimeout(() => setCopied(false), 1500);
-            })
-            .catch(() => {})
-        }
-      >
+      <Button aria-label={`Copy ${label.toLowerCase()}`} onClick={() => void copy(value)}>
         {copied ? 'Copied' : 'Copy'}
       </Button>
     </div>
