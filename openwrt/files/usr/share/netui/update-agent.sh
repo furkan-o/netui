@@ -57,6 +57,7 @@ bounded() {
 # file is in dropbear's format).
 command -v dbclient >/dev/null || finish 1 client
 
+trap 'rm -f pw' INT TERM HUP
 pw=
 [ -f pw ] && pw=$(cat pw)
 rm -f pw
@@ -65,7 +66,10 @@ unset DROPBEAR_PASSWORD SSH_ASKPASS SSH_AUTH_SOCK
 export HOME="$dir/home"
 mkdir -p "$HOME/.ssh"
 [ -n "$id" ] && [ -s "$id" ] || id=
-echo "$pub" | grep -q -x -E 'ssh-ed25519 [A-Za-z0-9+/]{68}' || pub=
+case "$pub" in
+	*"$(printf '\n')"*) pub= ;;
+esac
+[ "$(printf '%s\n' "$pub" | wc -l)" -eq 1 ] && printf '%s\n' "$pub" | grep -q -x -E 'ssh-ed25519 [A-Za-z0-9+/]{68}' || pub=
 # Host keys from before: nothing else is accepted (dbclient refuses another
 # key with or without -y). None yet: the one it shows is kept.
 accept=-y
@@ -107,7 +111,7 @@ probe() {
 	fi
 	cat err >>log
 	why=connect
-	grep -qi 'auth\|password\|remote closed' err && why=auth
+	grep -qi 'auth\|password\|permission denied\|login failed' err && why=auth
 	grep -qi 'host key\|known_hosts\|(y/n)' err && why=hostkey
 	return 1
 }
@@ -127,7 +131,7 @@ from=$(sed -n 2p out)
 # there were SSH keys), never from one with the SSH key.
 if [ -n "$accept" ] && [ "$how" = pw ]; then
 	mkdir -p "$(dirname "$keyfile")"
-	cut -d' ' -f2,3 "$HOME/.ssh/known_hosts" >"$keyfile.new" && [ -s "$keyfile.new" ] && mv "$keyfile.new" "$keyfile"
+	cut -d' ' -f2,3 "$HOME/.ssh/known_hosts" >"$keyfile.new" && [ -s "$keyfile.new" ] && chmod 600 "$keyfile.new" && mv "$keyfile.new" "$keyfile"
 	sed "s/^/$ip /" "$keyfile" >"$HOME/.ssh/known_hosts"
 	accept=
 fi
@@ -155,14 +159,14 @@ fi
 
 bounded 90 /dev/null uclient-fetch -q -T 30 -O pkg "$site/netui-agent.$kind" 2>>log || finish 1 download
 bounded 90 /dev/null uclient-fetch -q -T 30 -O sums "$site/SHA256SUMS" 2>>log || finish 1 download
-want=$(awk -v f="netui-agent.$kind" '$2 == f { print $1 }' sums)
+want=$(awk -v f="netui-agent.$kind" '{ n = $2; sub(/^\*/, "", n); if (n == f) print $1 }' sums)
 have=$(sha256sum pkg | cut -d' ' -f1)
 [ -n "$want" ] && [ "$want" = "$have" ] || finish 1 checksum
 
 # opkg installs from its package lists what the package needs; they are gone
 # after a restart, so a second try fetches them.
 if [ "$kind" = apk ]; then
-	install='apk add --allow-untrusted $f'
+	install='apk add --allow-untrusted $f || { apk update && apk add --allow-untrusted $f; }'
 else
 	install='opkg install $f || { opkg update && opkg install $f; }'
 fi

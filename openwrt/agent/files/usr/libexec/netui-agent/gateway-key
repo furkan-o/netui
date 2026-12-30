@@ -95,7 +95,10 @@ write() {
 
 case "$1" in
 set)
-	echo "$2" | grep -q -x -E "$KEY" || exit 2
+	case "$2" in
+		*"$(printf '\n')"*) exit 2 ;;
+	esac
+	[ "$(printf '%s\n' "$2" | wc -l)" -eq 1 ] && printf '%s\n' "$2" | grep -q -x -E "$KEY" || exit 2
 	# Only where dropbear is what answers SSH, and can use an Ed25519 key
 	# (builds for the smallest routers leave that out).
 	[ -d /etc/dropbear ] && [ -n "$(servers)" ] || exit 3
