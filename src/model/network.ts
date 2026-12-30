@@ -165,7 +165,7 @@ function goesOut(z: UciSection, fw: UciConfig): boolean {
 }
 
 /** Interfaces in the firewall's wan zone, or just "wan"/"wan6" without a firewall config. */
-export function wanNetworks(firewall: UciConfig | undefined, network?: UciConfig): Set<string> {
+export function wanNetworks(firewall: UciConfig | undefined, network: UciConfig | undefined): Set<string> {
   const out = new Set<string>();
   for (const z of firewall ? sectionsOfType(firewall, 'zone') : []) {
     if (isUplinkZone(z, firewall!, network)) for (const n of list(z.network)) out.add(n);
@@ -175,7 +175,7 @@ export function wanNetworks(firewall: UciConfig | undefined, network?: UciConfig
 }
 
 /** The firewall zone new rules "from the internet" should name: the one called wan, else the first uplink zone. */
-export function wanZoneName(fw: UciConfig, network?: UciConfig): string {
+export function wanZoneName(fw: UciConfig, network: UciConfig | undefined): string {
   const zones = sectionsOfType(fw, 'zone').filter((z) => list(z.network).length && isUplinkZone(z, fw, network));
   const z = zones.find((z) => str(z.name) === 'wan') ?? zones[0];
   return (z && str(z.name)) ?? 'wan';

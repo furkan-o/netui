@@ -24,6 +24,7 @@ import { bool, list, sectionsOfType, str, type UciOp } from '../api/uci';
 import { inSubnet, isIPv4, parseCidr } from '../lib/ip';
 import { displayName, type Client } from './clients';
 import { normalizeFilters, RESOLVERS, type DnsForcers } from './contentFilter';
+import { fw4Protocols, fw4Verdict, subtractIntervals } from './fw4';
 import { DMZ_NAME } from './firewall';
 import { networkLabel, type Subnet } from './network';
 import { cellOps, policyMatrix, ROUTER, zoneList, type PolicyCell, type PolicyMatrix, type Zone } from './policy';
@@ -421,42 +422,8 @@ function isolationNote(m: Model, network: string): string | undefined {
 
 const enabled = (s: UciSection) => bool(s.enabled, true);
 
-/** fw4 takes any prefix of a target or policy name: "ACC", "rej". Undefined for MARK, NOTRACK and the like, and for no target at all (fw4 then emits no verdict). */
-function verdictOf(v: string | undefined): 'accept' | 'block' | undefined {
-  const t = (v ?? '').toUpperCase();
-  if (!t) return undefined;
-  if ('ACCEPT'.startsWith(t)) return 'accept';
-  if ('REJECT'.startsWith(t) || 'DROP'.startsWith(t)) return 'block';
-  return undefined;
-}
-
-/** The TCP/UDP part of a proto option, the way fw4's parse_protocol reads it. */
-function protocols(v: unknown): { tcpUdp: string[]; other: string[]; negated: boolean } {
-  const included = new Set<string>();
-  const excluded = new Set<string>();
-  const other: string[] = [];
-  let negated = false;
-  const words = list(v).flatMap((w) => w.toLowerCase().split(/[\s,]+/)).filter(Boolean);
-  for (let w of words.length ? words : ['tcp', 'udp']) {
-    const isNot = w.startsWith('!');
-    if (isNot) {
-      negated = true;
-      w = w.slice(1);
-    }
-    const target = isNot ? excluded : included;
-    if (w === 'all' || w === 'any' || w === '*' || w === 'tcpudp') ['tcp', 'udp'].forEach((p) => target.add(p));
-    else if (w === 'tcp' || w === '6') target.add('tcp');
-    else if (w === 'udp' || w === '17') target.add('udp');
-    else if (!isNot) other.push(w);
-  }
-  const tcpUdp =
-    included.size > 0
-      ? ['tcp', 'udp'].filter((p) => included.has(p) && !excluded.has(p))
-      : negated
-        ? ['tcp', 'udp'].filter((p) => !excluded.has(p))
-        : [];
-  return { tcpUdp, other, negated };
-}
+const verdictOf = fw4Verdict;
+const protocols = fw4Protocols;
 
 const macOf = (v: string) => v.toLowerCase().replace(/^!/, '').replace(/-/g, ':');
 
@@ -504,19 +471,8 @@ function overlap(a: string, b: string): string {
 function subtract(o: Opening, taken: Opening[]): Opening[] {
   const out: Opening[] = [];
   for (const proto of o.proto.split(' ')) {
-    let left = span(o.ports);
-    for (const t of taken) {
-      if (!t.proto.split(' ').includes(proto)) continue;
-      for (const [a, b] of span(t.ports)) {
-        left = left.flatMap(([x, y]) => {
-          if (b < x || a > y) return [[x, y] as [number, number]];
-          const keep: [number, number][] = [];
-          if (x < a) keep.push([x, a - 1]);
-          if (y > b) keep.push([b + 1, y]);
-          return keep;
-        });
-      }
-    }
+    const covered = taken.filter((t) => t.proto.split(' ').includes(proto)).flatMap((t) => span(t.ports));
+    const left = subtractIntervals(span(o.ports), covered);
     if (!left.length) continue;
     const ports = left.length === 1 && left[0]![0] === 1 && left[0]![1] === 65535 ? '' : spec(left);
     const same = out.find((x) => x.ports === ports);

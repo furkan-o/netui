@@ -558,7 +558,7 @@ export function TopologyPage() {
   }, [network.data, mwan3.data, wireless.data, ifaces.data, clients]);
 
   const topo = useMemo(() => {
-    const viaLan = ifaces.data ? lanUplink(ifaces.data, wanNetworks(firewall.data)) : undefined;
+    const viaLan = ifaces.data ? lanUplink(ifaces.data, wanNetworks(firewall.data, network.data)) : undefined;
     // With WAN2 drawn too, the first column is always WAN1, whichever has the route.
     const wan1 = wan2 && ifaces.data ? interfaceUplink(ifaces.data, 'wan') : undefined;
     return buildTopology({

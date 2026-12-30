@@ -14,6 +14,7 @@ import { cellOps, policyMatrix, ROUTER, wanInputRules, zoneList } from './policy
 import { readOffload } from './offload';
 import { hardwareBypasses } from './offloadBypasses';
 import { apOnlyBand, securityOf } from './wifi';
+import { fw4Protocols, fw4Verdict } from './fw4';
 import { DMZ_NAME, normalizeDmz } from './firewall';
 
 export type Severity = 'risk' | 'warn' | 'info';
@@ -175,13 +176,7 @@ function internetOpen(fw: UciConfig, network?: UciConfig): Check {
 
 /** The sensitive services a tcp/udp rule or forward for these ports reaches. */
 function sensitive(protos: string[], ports: string | undefined): string[] {
-  const words = protos.map((p) => p.toLowerCase()).filter(Boolean);
-  const effective = words.length ? words : ['tcp', 'udp'];
-  const negated = effective.some((w) => w.startsWith('!'));
-  const hasTcpUdp = negated
-    ? !effective.every((w) => ['!tcp', '!udp', '!all', '!any', '!*', '!tcpudp', '!6', '!17'].includes(w))
-    : effective.some((p) => p === 'tcp' || p === 'udp' || p === 'all' || p === 'any' || p === '*' || p === 'tcpudp' || p === '6' || p === '17');
-  if (!hasTcpUdp) return [];
+  if (!fw4Protocols(protos).tcpUdp.length) return [];
   // No port on a tcp/udp rule means every port.
   const ranges = ports ? portsIn(ports) : [[1, 65535] as [number, number]];
   return [...new Set(Object.entries(SENSITIVE_PORTS).filter(([p]) => ranges.some(([a, b]) => a <= +p && +p <= b)).map(([, what]) => what))];
@@ -203,11 +198,7 @@ function routerAddresses(network: UciConfig | undefined, ifaces: InterfaceDump |
 
 function internetServices(fw: UciConfig, network?: UciConfig, ifaces?: InterfaceDump): Check {
   const findings: Finding[] = [];
-  // fw4 matches verdict prefixes (e.g. "ACC" for ACCEPT).
-  const isAccept = (s: UciSection) => {
-    const t = (str(s.target) ?? '').toUpperCase();
-    return bool(s.enabled, true) && t.length > 0 && 'ACCEPT'.startsWith(t);
-  };
+  const isAccept = (s: UciSection) => bool(s.enabled, true) && fw4Verdict(str(s.target)) === 'accept';
   for (const r of wanInputRules(fw, network)) {
     const s = fw[r.section]!;
     if (!isAccept(s)) continue;

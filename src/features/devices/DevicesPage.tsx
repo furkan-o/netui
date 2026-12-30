@@ -43,7 +43,8 @@ function GatewayRow() {
   const lan = ifaces?.interface.find((i) => i.interface === 'lan')?.['ipv4-address']?.[0]?.address;
   // Used as an access point: the internet comes through a LAN network (another router's).
   const firewall = useUci('firewall');
-  const viaLan = ifaces ? lanUplink(ifaces, wanNetworks(firewall.data)) : undefined;
+  const network = useUci('network');
+  const viaLan = ifaces ? lanUplink(ifaces, wanNetworks(firewall.data, network.data)) : undefined;
   return (
     <tr class="cursor-pointer" onClick={() => navigate('/')}>
       <td>

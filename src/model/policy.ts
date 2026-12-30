@@ -9,6 +9,7 @@
 
 import type { UciConfig, UciSection, UciValue } from '../api/types';
 import { bool, diffSection, list, sectionsOfType, str, type UciOp } from '../api/uci';
+import { enabledZones, fw4Verdict } from './fw4';
 import { isUplinkZone } from './network';
 
 export const ROUTER = '@router';
@@ -52,18 +53,14 @@ export interface PolicyMatrix {
 }
 
 function verdictOf(policy: string | undefined): Verdict {
-  // fw4 takes any prefix of the name ("ACC").
-  const p = (policy ?? '').toUpperCase();
-  return p !== '' && 'ACCEPT'.startsWith(p) ? 'allow' : 'block';
+  return fw4Verdict(policy) === 'accept' ? 'allow' : 'block';
 }
 
 export function zoneList(fw: UciConfig, network?: UciConfig): Zone[] {
-  return sectionsOfType(fw, 'zone')
-    .filter((z) => enabled(z))
-    .map((z) => {
-      const name = str(z.name) ?? z['.name'];
-      return { name, section: z['.name'], networks: list(z.network), internet: isUplinkZone(z, fw, network) };
-    });
+  return enabledZones(fw).map((z) => {
+    const name = str(z.name) ?? z['.name'];
+    return { name, section: z['.name'], networks: list(z.network), internet: isUplinkZone(z, fw, network) };
+  });
 }
 
 /** The zone holding a network, if any. */

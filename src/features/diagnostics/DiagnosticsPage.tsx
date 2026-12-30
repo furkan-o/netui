@@ -25,8 +25,8 @@ function ConnectionCheck() {
   const [error, setError] = useState<string>();
   // An access point reaches the internet through a LAN network (another router's), not its WAN.
   const viaLan = useMemo(
-    () => (ifaces.data ? lanUplink(ifaces.data, wanNetworks(firewall.data)) : undefined),
-    [ifaces.data, firewall.data],
+    () => (ifaces.data ? lanUplink(ifaces.data, wanNetworks(firewall.data, network.data)) : undefined),
+    [ifaces.data, firewall.data, network.data],
   );
 
   const run = async () => {

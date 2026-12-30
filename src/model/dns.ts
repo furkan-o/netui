@@ -1,6 +1,8 @@
 import type { UciConfig, UciSection } from '../api/types';
 import { sectionsOfType } from '../api/uci';
-import { isIPv4 } from '../lib/ip';
+import { isIPv4, isIPv6 } from '../lib/ip';
+
+export { isIPv6 };
 
 // Names and addresses, and the per-network DHCP options for DNS (6) and
 // domain (15). dnsmasq's settings and the local DNS records are in
@@ -12,37 +14,6 @@ const HOST_LABEL = /^(?!-)[a-z0-9-]{1,63}(?<!-)$/i;
 export function isHostname(v: string): boolean {
   if (!v || v.length > 253) return false;
   return v.replace(/\.$/, '').split('.').every((l) => HOST_LABEL.test(l));
-}
-
-/** Strict IPv6 address check (supports compressed "::" and dotted-quad tail, rejects stray single colons). */
-export function isIPv6(v: string): boolean {
-  if (!/^[0-9a-f:.]+$/i.test(v) || !v.includes(':') || v.includes(':::')) return false;
-  const halves = v.split('::');
-  if (halves.length > 2) return false;
-  const checkSide = (side: string): number | null => {
-    if (!side) return 0;
-    const parts = side.split(':');
-    let count = 0;
-    for (let i = 0; i < parts.length; i++) {
-      const p = parts[i]!;
-      if (!p) return null;
-      if (p.includes('.')) {
-        if (i !== parts.length - 1 || !isIPv4(p)) return null;
-        count += 2;
-      } else if (/^[0-9a-f]{1,4}$/i.test(p)) {
-        count += 1;
-      } else {
-        return null;
-      }
-    }
-    return count;
-  };
-  const left = checkSide(halves[0]!);
-  if (left === null) return false;
-  if (halves.length === 1) return left === 8;
-  const right = checkSide(halves[1]!);
-  if (right === null) return false;
-  return left + right < 8;
 }
 
 export const isIP = (v: string) => isIPv4(v) || isIPv6(v);

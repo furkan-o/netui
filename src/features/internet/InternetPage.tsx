@@ -80,7 +80,7 @@ export function InternetPage() {
       : !!live?.up && !!live.route?.some((r) => r.target === '0.0.0.0' && r.mask === 0);
   const live2 = ifaces.data?.interface.find((i) => i.interface === WAN2);
   const live2v6 = ifaces.data?.interface.find((i) => i.interface === `${WAN2}_6`);
-  const viaLan = ifaces.data ? lanUplink(ifaces.data, wanNetworks(firewall.data)) : undefined;
+  const viaLan = ifaces.data ? lanUplink(ifaces.data, wanNetworks(firewall.data, network.data)) : undefined;
   // Optional features whose package is missing: offered for install below.
   const missing = (
     [

@@ -96,30 +96,89 @@ export function ipv4Scope(ip: string): 'public' | 'private' | 'cgnat' | null {
   return priv.some(([n, p]) => inSubnet(ip, n, p)) ? 'private' : 'public';
 }
 
+/** Strict IPv6 address check (supports compressed "::" and dotted-quad tail, rejects stray single colons). */
+export function isIPv6(value: string): boolean {
+  return parseIPv6(value) !== null;
+}
+
+/** Parse an IPv6 address into an unsigned 128-bit bigint, or null when invalid. */
+export function parseIPv6(value: string): bigint | null {
+  const v = value.trim();
+  if (!/^[0-9a-f:.]+$/i.test(v) || !v.includes(':') || v.includes(':::')) return null;
+  const halves = v.split('::');
+  if (halves.length > 2) return null;
+  const parseSide = (side: string): number[] | null => {
+    if (!side) return [];
+    const parts = side.split(':');
+    const out: number[] = [];
+    for (let i = 0; i < parts.length; i++) {
+      const p = parts[i]!;
+      if (!p) return null;
+      if (p.includes('.')) {
+        if (i !== parts.length - 1) return null;
+        const v4 = parseIPv4(p);
+        if (v4 === null) return null;
+        out.push((v4 >>> 16) & 0xffff, v4 & 0xffff);
+      } else if (/^[0-9a-f]{1,4}$/i.test(p)) {
+        out.push(parseInt(p, 16));
+      } else {
+        return null;
+      }
+    }
+    return out;
+  };
+  const left = parseSide(halves[0]!);
+  if (!left) return null;
+  let groups: number[];
+  if (halves.length === 1) {
+    if (left.length !== 8) return null;
+    groups = left;
+  } else {
+    const right = parseSide(halves[1]!);
+    if (!right || left.length + right.length >= 8) return null;
+    groups = [...left, ...new Array<number>(8 - left.length - right.length).fill(0), ...right];
+  }
+  let n = 0n;
+  for (const g of groups) n = (n << 16n) | BigInt(g);
+  return n;
+}
+
+/** Parse "fd00::1/64" (or bare IPv6 address as /128) into address + prefix. */
+export function parseIPv6Cidr(value: string): { address: string; prefix: number } | null {
+  const parts = value.trim().split('/');
+  if (parts.length > 2) return null;
+  const [addr, len] = parts;
+  if (!addr || parseIPv6(addr) === null) return null;
+  let prefix = 128;
+  if (len !== undefined) {
+    if (!/^\d{1,3}$/.test(len)) return null;
+    prefix = Number(len);
+    if (prefix > 128) return null;
+  }
+  return { address: addr, prefix };
+}
+
+export function inSubnet6(ip: string, network: string, prefix: number): boolean {
+  if (!Number.isInteger(prefix) || prefix < 0 || prefix > 128) return false;
+  const a = parseIPv6(ip);
+  const b = parseIPv6(network);
+  if (a === null || b === null) return false;
+  const shift = BigInt(128 - prefix);
+  return (a >> shift) === (b >> shift);
+}
+
 /**
  * Whether a range (CIDR, or one address) lies wholly in address space that is
  * never on the internet: RFC 1918, link-local, carrier NAT and loopback for
  * IPv4; unique local and link-local for IPv6. Anything unreadable is not.
  */
 export function isPrivateRange(value: string): boolean {
-  const parts = value.trim().split('/');
-  if (parts.length > 2) return false;
-  const [addr = '', len] = parts;
-  if (len !== undefined && !/^\d{1,3}$/.test(len)) return false;
-  if (isIPv4(addr)) {
-    const prefix = len === undefined ? 32 : Number(len);
-    if (prefix > 32) return false;
+  const v4 = parseCidr(value);
+  if (v4) {
     const priv = [['10.0.0.0', 8], ['172.16.0.0', 12], ['192.168.0.0', 16], ['169.254.0.0', 16], ['100.64.0.0', 10], ['127.0.0.0', 8]] as const;
-    return priv.some(([n, p]) => prefix >= p && inSubnet(addr, n, p));
+    return priv.some(([n, p]) => v4.prefix >= p && inSubnet(v4.address, n, p));
   }
-  // IPv6: eight groups, or fewer around one "::"; each 1-4 hex digits.
-  const halves = addr.toLowerCase().split('::');
-  if (halves.length > 2) return false;
-  const groups = halves.map((h) => (h ? h.split(':') : []));
-  const count = groups.flat().length;
-  if (groups.flat().some((g) => !/^[0-9a-f]{1,4}$/.test(g)) || (halves.length === 1 ? count !== 8 : count > 7)) return false;
-  const prefix = len === undefined ? 128 : Number(len);
-  if (prefix > 128) return false;
-  const first = parseInt(groups[0]![0] ?? '0', 16);
-  return ((first & 0xfe00) === 0xfc00 && prefix >= 7) || ((first & 0xffc0) === 0xfe80 && prefix >= 10);
+  const v6 = parseIPv6Cidr(value);
+  if (!v6) return false;
+  return (v6.prefix >= 7 && inSubnet6(v6.address, 'fc00::', 7)) || (v6.prefix >= 10 && inSubnet6(v6.address, 'fe80::', 10));
 }

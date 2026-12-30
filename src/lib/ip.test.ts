@@ -5,12 +5,16 @@ import {
   hostAt,
   hostOffset,
   inSubnet,
+  inSubnet6,
   ipv4Scope,
   isIPv4,
+  isIPv6,
   netmaskToPrefix,
   networkAddress,
   parseCidr,
   parseIPv4,
+  parseIPv6,
+  parseIPv6Cidr,
   prefixToNetmask,
 } from './ip';
 
@@ -87,5 +91,29 @@ describe('isPrivateRange', () => {
     for (const r of ['0.0.0.0/0', '0.0.0.0/1', '128.0.0.0/1', '10.0.0.0/7', '192.168.0.0/15', '203.0.113.4/32', '::/0', '2000::/3', 'fc00::/6', '2001:db8::1/128', '10.0.0.0/x', 'vpn.example.net', '', '10.0.0.0/8/0', '10.0.0.0/8.5', '10.0.0.0/0x10', '10.0.0.0/1e1', '10.0.0.0/33', '1fd00::/64', 'fd00:1', 'fd00::1::2', 'fd00::/129']) {
       expect(isPrivateRange(r), r).toBe(false);
     }
+  });
+});
+
+describe('IPv6 helpers', () => {
+  it('validates and parses IPv6 addresses', () => {
+    expect(isIPv6('::1')).toBe(true);
+    expect(parseIPv6('::')).toBe(0n);
+    expect(parseIPv6('::1')).toBe(1n);
+    expect(parseIPv6('fe80::1')).toBe((0xfe80n << 112n) | 1n);
+    expect(isIPv6('::ffff:192.0.2.1')).toBe(true);
+    expect(parseIPv6('::ffff:192.0.2.1')).toBe(0xffffc0000201n);
+    for (const bad of [':::::', 'fd00:1', 'fd00::1::2', '1fd00::', '192.168.1.1', ':']) {
+      expect(isIPv6(bad), bad).toBe(false);
+    }
+  });
+
+  it('parses IPv6 CIDRs and checks subnet membership', () => {
+    expect(parseIPv6Cidr('fd00::1/64')).toEqual({ address: 'fd00::1', prefix: 64 });
+    expect(parseIPv6Cidr('fe80::1')).toEqual({ address: 'fe80::1', prefix: 128 });
+    expect(parseIPv6Cidr('fd00::/129')).toBeNull();
+    expect(parseIPv6Cidr('fd00::/64/8')).toBeNull();
+    expect(inSubnet6('fd12:3456::1', 'fc00::', 7)).toBe(true);
+    expect(inSubnet6('fe80::1', 'fc00::', 7)).toBe(false);
+    expect(inSubnet6('2001:db8::1', '::', 0)).toBe(true);
   });
 });
