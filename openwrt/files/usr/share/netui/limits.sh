@@ -196,7 +196,11 @@ if (length(blocks) || length(l3)) {
 		// had to wait, so a change that cuts off this browser is never confirmed
 		// and rolls back). Its replies to the router (adopting a new access
 		// point, say) get through.
-		print(`\t\tiifname { ${devs} } ether saddr != @approved ct direction original meta l4proto { tcp, udp } th dport != { 53, 67, 68, 123, 546, 547 } reject\n`);
+		print(`\t\tiifname { ${devs} } ether saddr != @approved ct direction original udp dport { 67, 547 } accept\n`);
+		print(`\t\tiifname { ${devs} } ether saddr != @approved ct direction original meta l4proto { tcp, udp } th dport 53 accept\n`);
+		print(`\t\tiifname { ${devs} } ether saddr != @approved ct direction original udp dport 123 accept\n`);
+		print(`\t\tiifname { ${devs} } ether saddr != @approved ct direction original ip6 nexthdr icmpv6 icmpv6 type { nd-router-solicit, nd-neighbor-solicit, nd-neighbor-advert, mld-listener-report, mld-listener-done, mld2-listener-report } accept\n`);
+		print(`\t\tiifname { ${devs} } ether saddr != @approved ct direction original reject\n`);
 		print("\t}\n");
 	}
 	print("\tchain forward {\n\t\ttype filter hook forward priority filter - 1; policy accept;\n");
@@ -295,14 +299,23 @@ const later = (cmd) => system(`(${cmd}) </dev/null >/dev/null 2>&1 9>&- &`);
 const restart = () => later(`${INIT} enable; ${INIT} restart`);
 const running = () => sh(`${INIT} running`) == 0;
 
+const write_atomic = (path, text) => {
+	const tmp = `${path}.new`;
+	if (writefile(tmp, text) != length(text)) {
+		unlink(tmp);
+		return false;
+	}
+	return rename(tmp, path);
+};
+
 if (want) {
 	// Someone else`s config: set aside, the newest one each time.
-	if (!ours && current != "")
-		writefile(ORIG, current);
+	if (!ours && current != "" && !write_atomic(ORIG, current))
+		exit(1);
 	const next = conf(true);
 	if (next != current) {
-		writefile(CONF, next);
-		restart();
+		if (write_atomic(CONF, next))
+			restart();
 	}
 	else if (!running())
 		restart();
@@ -316,7 +329,7 @@ else if (access(ORIG)) {
 else {
 	// netui`s own avahi with nothing to relay: off, and listening nowhere.
 	if (current != conf(false))
-		writefile(CONF, conf(false));
+		write_atomic(CONF, conf(false));
 	if (running() || sh(`${INIT} enabled`) == 0)
 		later(`${INIT} stop; ${INIT} disable`);
 }
@@ -353,8 +366,8 @@ if (bus) {
 const devices = [];
 const add = (d) => { if (d && match(d, /^[A-Za-z0-9_.@-]{1,15}$/) && index(devices, d) < 0) push(devices, d); };
 uci.foreach("firewall", "zone", (z) => {
-	// The internet: masquerading or named wan (a zone called lan never is).
-	if (z.name != "lan" && (z.name == "wan" || index([ "1", "true", "yes", "on", "enabled" ], lc(z.masq ?? "")) >= 0))
+	// The internet: masquerading or named wan/wan6 (a zone called lan never is).
+	if (z.name != "lan" && (match(z.name ?? "", /^wan/) || index([ "1", "true", "yes", "on", "enabled" ], lc(z.masq ?? "")) >= 0))
 		return;
 	for (let d in list(z.device))
 		add(d);

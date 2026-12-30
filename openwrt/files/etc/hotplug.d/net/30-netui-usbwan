@@ -12,9 +12,12 @@ case "$(basename "$(readlink -f "/sys/class/net/$INTERFACE/device/driver" 2>/dev
 	rndis_host|cdc_ether|cdc_ncm|ipheth) ;;
 	*) exit 0 ;;
 esac
-uci -q show network | grep -qF "'$INTERFACE'" && exit 0
+uci -q show network | grep -qE "device=('|.* )${INTERFACE}([.:' ]|$)" && exit 0
 logger -t usbwan "using $INTERFACE as WAN2"
 ip link set "$INTERFACE" down
-ip link set "$INTERFACE" name usbwan || exit 0
+if ! ip link set "$INTERFACE" name usbwan; then
+	ip link set "$INTERFACE" up
+	exit 0
+fi
 ip link set usbwan up
 ifup wanb

@@ -154,7 +154,10 @@ function parse(s) {
 }
 
 function random_secret(n) {
-	return sh(`tr -dc 'A-Za-z0-9' </dev/urandom | head -c ${n}`);
+	const s = sh(`tr -dc 'A-Za-z0-9' </dev/urandom | head -c ${n}`);
+	if (length(s) != n)
+		die('could not read random bytes');
+	return s;
 }
 
 const IPV4 = /^[0-9]{1,3}(\.[0-9]{1,3}){3}$/;
@@ -204,6 +207,8 @@ function post_at(ip, payload, timeout, tls) {
 		return { error: 'invalid address' };
 	mkdir(RUN, 0700);
 	const body = sh(`mktemp ${RUN}/req.XXXXXX`);
+	if (!length(body))
+		return { error: 'unreachable' };
 	chmod(body, 0600);
 	writefile(body, sprintf('%J', payload));
 	const pinned = type(tls) == 'string';
@@ -432,6 +437,8 @@ function probe(ips) {
 		return {};
 	mkdir(RUN, 0700);
 	const dir = sh(`mktemp -d ${RUN}/probe.XXXXXX`);
+	if (!length(dir))
+		return {};
 	sh(probe_cmd(dir, ips));
 	const found = {};
 	for (let ip in ips) {
@@ -652,6 +659,8 @@ function sha256(text) {
 	catch (e) {}
 	mkdir(RUN, 0700);
 	const f = sh(`mktemp ${RUN}/hash.XXXXXX`);
+	if (!length(f))
+		return null;
 	chmod(f, 0600);
 	writefile(f, text);
 	const out = sh(`sha256sum < ${f}`);

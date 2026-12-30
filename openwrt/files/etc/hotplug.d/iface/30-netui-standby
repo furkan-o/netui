@@ -69,9 +69,10 @@ idle() {
 wake() {
 	[ -s "$STATE" ] || return 0
 	phy=$(cat "$STATE")
-	rm -f "$STATE"
 	logger -t netui "WAN1 is offline: the WiFi repeater connects"
-	ubus call wpa_supplicant phy_set_state "{\"phy\":\"$phy\",\"stop\":false}"
+	if ubus call wpa_supplicant phy_set_state "{\"phy\":\"$phy\",\"stop\":false}"; then
+		rm -f "$STATE"
+	fi
 }
 
 case "$ACTION" in
@@ -96,8 +97,10 @@ ifup)
 				logger -t netui "the WiFi repeater reaches the internet"
 				wait_for_confirm
 				lock "$LOCK"
-				# WAN1 may have gone while this ran: then it stays up.
-				wan1_online && idle
+				# Re-check standby and WAN1 after wait_for_confirm (may have changed).
+				if [ "$(uci -q get wireless.wanb_sta.netui_standby)" = 1 ] && [ "$(uci -q get mwan3.wanb.enabled)" = 1 ] && wan1_online; then
+					idle
+				fi
 				lock -u "$LOCK"
 				exit 0
 			fi

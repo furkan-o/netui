@@ -19,7 +19,7 @@
 
 'use strict';
 
-import { readfile, writefile, rename, chmod, unlink } from 'fs';
+import { readfile, writefile, rename, chmod, unlink, readlink, popen } from 'fs';
 import { cursor } from 'uci';
 
 const KEYS = '/etc/dropbear/authorized_keys';
@@ -101,14 +101,18 @@ function set_keys(list) {
 		if (!done[k])
 			push(out, k);
 
-	const tmp = `${KEYS}.new`;
+	const target = readlink(KEYS) ? trim(popen(`readlink -f '${KEYS}'`)?.read('all') ?? '') : KEYS;
+	if (!length(target))
+		return { error: 'could not resolve authorized_keys' };
+	const tmp = `${target}.new`;
+	writefile(tmp, '');
+	chmod(tmp, 0600);
 	// writefile answers the bytes written: 0 for an empty file, null on failure.
 	if (writefile(tmp, length(out) ? join('\n', out) + '\n' : '') === null) {
 		unlink(tmp);
 		return { error: 'could not save the keys' };
 	}
-	chmod(tmp, 0600);
-	if (!rename(tmp, KEYS)) {
+	if (!rename(tmp, target)) {
 		unlink(tmp);
 		return { error: 'could not save the keys' };
 	}

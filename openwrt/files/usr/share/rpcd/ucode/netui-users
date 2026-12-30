@@ -225,7 +225,7 @@ const methods = {
 		call: function() {
 			const line = filter(split(readfile('/etc/shadow') ?? '', '\n'), (l) => index(l, 'root:') == 0)[0] ?? '';
 			const h = split(line, ':')[1] ?? '';
-			return { password_set: length(h) > 1 && h != '!' && h != '*' };
+			return { password_set: length(h) > 1 && substr(h, 0, 1) != '!' && substr(h, 0, 1) != '*' };
 		}
 	},
 
