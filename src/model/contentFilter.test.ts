@@ -291,16 +291,19 @@ describe('content filtering', () => {
     expect(read(r)[1]).toMatchObject({ level: 'malware', incomplete: true });
   });
 
-  it('narrows a shared zone by subnet and stays IPv4-only there', () => {
+  it('narrows a shared zone by subnet, stays IPv4-only there, and flags incomplete when active', () => {
     const r = router();
     r.configs.firewall!.cfg02dc81!.network = ['lan', 'iot'];
     r.configs.firewall!.cfg0fdc81!.network = [];
     const [, iot] = read(r);
-    const add = filterOps(iot!, 'malware', ctx(r))[1]!;
+    const ops = filterOps(iot!, 'malware', ctx(r));
+    const add = ops[1]!;
     expect(add).toMatchObject({
       op: 'add',
       values: { src: 'lan', src_ip: '192.168.10.0/24', dest_ip: ['!1.1.1.2', '!1.0.0.2'] },
     });
+    stageOn(r, ops);
+    expect(read(r)[1]!.incomplete).toBe(true);
   });
 
   it('switches the router-DNS redirect off for a filter and on again without it', () => {

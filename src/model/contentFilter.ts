@@ -199,9 +199,17 @@ function restoreForcing(s: DnsForcers | undefined): UciOp[] {
 }
 
 /** Which services send this zone's DNS to the router right now, with the ops that stop them. */
-function forcing(zone: string | undefined, s: DnsForcers | undefined, dhcp: UciConfig): { name: string; ops: UciOp[] }[] {
-  if (!zone || !s) return [];
+function forcing(zone: string | undefined, s: DnsForcers | undefined, dhcp: UciConfig, fw?: UciConfig): { name: string; ops: UciOp[] }[] {
+  if (!zone) return [];
   const out: { name: string; ops: UciOp[] }[] = [];
+  const redir = fw?.[`netui_dns_${zone}`];
+  if (redir && redir['.type'] === 'redirect' && bool(redir.enabled, true)) {
+    out.push({
+      name: 'DNS redirect',
+      ops: [{ op: 'set', config: 'firewall', section: `netui_dns_${zone}`, values: { enabled: '0' } }],
+    });
+  }
+  if (!s) return out;
   const off = (pkg: 'adblock-fast' | 'https-dns-proxy'): UciOp[] => [{ op: 'set', config: pkg, section: 'config', values: { force_dns: '0', [FORCE_MARK]: '1' } }];
   const a = s.adblock?.config;
   if (a && bool(a.enabled, false) && bool(a.force_dns, true)) {
@@ -235,7 +243,9 @@ export function normalizeFilters(networks: string[], dhcp: UciConfig, fw: UciCon
     const dests = new Set(live.map((r) => str(r.dest)));
     const uncovered = !mine.length || dests.has('*') ? [] : out.filter((z) => !dests.has(z));
     const v6 = list(pool?.dns);
-    const zone = zoneOfNetwork(fw, network)?.name;
+    const zoneObj = zoneOfNetwork(fw, network);
+    const zone = zoneObj?.name;
+    const shared = !!zoneObj && zoneObj.networks.length > 1;
     const f: NetworkFilter = {
       network,
       level: fromDhcp !== 'none' ? fromDhcp : fromRule,
@@ -254,8 +264,9 @@ export function normalizeFilters(networks: string[], dhcp: UciConfig, fw: UciCon
     };
     if (f.level !== 'none') {
       f.tunnels = tunnelsOut(out, fw, netConfig, f.level);
-      f.bypass = forcing(zone, forcers, dhcp).map((x) => x.name);
-      if (f.bypass.length) f.incomplete = true;
+      f.bypass = forcing(zone, forcers, dhcp, fw).map((x) => x.name);
+      // Shared zones can only scope the filter rule to an IPv4 subnet, leaving IPv6 DNS open.
+      if (f.bypass.length || shared) f.incomplete = true;
     }
     if (!pool || str(pool.ignore) === '1') f.blocker = 'DHCP is off on this network.';
     else if (!zone) f.blocker = 'This network has no firewall zone.';
@@ -300,13 +311,15 @@ export function filterOps(
     const dns = list(pool?.dns);
     const was = levelFromOptions(opts);
     const own = LEVELS.flatMap((l) => RESOLVERS[l].v6);
+    const zoneObj = zoneOfNetwork(ctx.fw, f.network);
+    const shared = !!zoneObj && zoneObj.networks.length > 1;
     ops.push(
       ...diffSection(
         'dhcp',
         f.pool,
         pool,
         level !== 'none'
-          ? { dhcp_option: setDhcpOption(opts, 6, RESOLVERS[level].v4), dns: RESOLVERS[level].v6 }
+          ? { dhcp_option: setDhcpOption(opts, 6, RESOLVERS[level].v4), dns: shared ? dns.filter((a) => !own.includes(a)) : RESOLVERS[level].v6 }
           : { dhcp_option: was !== 'none' ? setDhcpOption(opts, 6, []) : opts, dns: dns.filter((a) => !own.includes(a)) },
       ),
     );
