@@ -409,7 +409,7 @@ function bg_dir(kind) {
 }
 
 function bg_running(kind) {
-	const pid = +(readfile(`${RUN}/${kind}.pid`) ?? '');
+	const pid = +trim(readfile(`${RUN}/${kind}.pid`) ?? '');
 	return pid > 0 && index(readfile(`/proc/${pid}/cmdline`) ?? '', bg_dir(kind)) >= 0;
 }
 
@@ -418,13 +418,15 @@ function bg_start(kind, ips) {
 	if (!length(ips))
 		return;
 	const dir = bg_dir(kind);
+	const pid_file = `${RUN}/${kind}.pid`;
 	mkdir(RUN, 0700);
+	unlink(pid_file);
 	sh(`rm -rf ${dir}`);
 	mkdir(dir, 0700);
 	// At the lowest priority: on a single slow core, 16 probes starting at
-	// once would otherwise hold rpcd up for a second or more.
-	const pid = sh(`nice -n 19 ${probe_cmd(dir, slice(ips, 0, BG_MAX))} </dev/null >/dev/null 2>&1 & echo $!`);
-	writefile(`${RUN}/${kind}.pid`, pid);
+	// once would otherwise hold rpcd up for a second or more. Write the PID
+	// directly in the shell so popen read behavior cannot drop it.
+	system(`nice -n 19 ${probe_cmd(dir, slice(ips, 0, BG_MAX))} </dev/null >/dev/null 2>&1 & echo $! > ${shellquote(pid_file)}`);
 }
 
 // Answers older than this are dropped: a sweep nobody asked after for a
