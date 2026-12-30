@@ -497,13 +497,20 @@ if (!length(chains) || !length(router))
 	exit(0);
 print("table netdev netui {\n");
 print(`\tset approved {\n\t\ttype ether_addr\n${length(approved) ? `\t\telements = { ${join(", ", approved)} }\n` : ""}\t}\n`);
-print(`\tchain waiting {
+print(`\tchain waiting_vlan {
+		vlan type arp accept
+		vlan type ip udp dport 67 accept
+		vlan type ip6 udp dport 547 accept
+		vlan type ip6 icmpv6 type { nd-router-solicit, nd-neighbor-solicit, nd-neighbor-advert, mld-listener-report, mld-listener-done, mld2-listener-report } accept
+	}
+	chain waiting {
 		ether daddr { ${join(", ", router)} } accept
 		ether daddr & 01:00:00:00:00:00 == 00:00:00:00:00:00 drop
 		meta protocol arp accept
 		meta protocol ip udp dport 67 accept
 		meta protocol ip6 udp dport 547 accept
 		meta protocol ip6 icmpv6 type { nd-router-solicit, nd-neighbor-solicit, nd-neighbor-advert, mld-listener-report, mld-listener-done, mld2-listener-report } accept
+		ether type 8021q jump waiting_vlan
 		drop
 	}
 `);
